@@ -22,6 +22,7 @@ import {
 	parseKind,
 	parseLines,
 	sortSnapshots,
+	timeline,
 	toSnapshot,
 	totalProperties,
 	withTitle,
@@ -96,7 +97,8 @@ export default class MoneySnapshots extends Plugin {
 	}
 
 	openNew(kind: Kind, from?: Snapshot | null): void {
-		const all = this.snapshots(kind);
+		// A new snapshot continues the timeline, not a scenario or an incomplete one.
+		const all = timeline(this.snapshots(kind));
 		new NewSnapshotModal(this.app, this, kind, from === undefined ? (all[all.length - 1] ?? null) : from).open();
 	}
 

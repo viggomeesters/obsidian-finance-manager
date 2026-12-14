@@ -86,7 +86,7 @@ owner: Both
 | `key` | The key of the position, the same as in the `Key` column of your snapshots, so both end up in one trend. Without it the note's name is used. |
 | `type`, `group`, `owner` | As in a snapshot's table. A position that is also in a snapshot takes these from the latest snapshot. |
 
-A date is a day (`2024-06-30`) or a month (`2024-07`, read as its last day). When a snapshot and a balance note give a balance for the same day, the snapshot counts. The plugin only reads balance notes; you write them by hand or with a script.
+A date is a day (`2024-06-30`) or a month (`2024-07`, read as its last day). When a snapshot and a balance note give a balance for the same day, the snapshot counts. A row without a readable date or amount is left out and named under the chart. The plugin only reads balance notes; you write them by hand or with a script.
 
 ## What a write changes
 

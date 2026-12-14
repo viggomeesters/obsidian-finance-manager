@@ -114,7 +114,8 @@ export class Cockpit {
 		const body = root.createDiv({ cls: "fm-body" });
 		const snapshots = this.plugin.snapshots(this.state.kind);
 		if (!this.plugin.ready) body.createDiv({ cls: "fm-empty", text: "Reading your snapshots…" });
-		else if (!snapshots.length) this.empty(body);
+		// Balance notes alone are enough for the assets and debts dashboard: it shows them per position.
+		else if (!snapshots.length && !(this.state.kind === "balance" && this.state.screen === "dashboard" && this.plugin.series().length)) this.empty(body);
 		else if (this.state.screen === "snapshots") this.snapshotScreen(body, snapshots);
 		else if (this.state.kind === "budget") this.budgetDashboard(body, snapshots);
 		else this.balanceDashboard(body, snapshots);
@@ -288,7 +289,7 @@ export class Cockpit {
 				const t = budgetTotals(point.snapshot.lines, rules);
 				const groups = byCategory(spending(point.snapshot.lines), order);
 				return {
-					tick: index % every === 0 ? shortMonth(point.month, index === 0 || point.month.endsWith("-01"), this.plugin.locale) : "",
+					tick: index % every === 0 ? shortMonth(point.month, index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
 					marker: t.income,
 					light: point.snapshot.status === "projection",
 					segments: groups.map((g) => ({ label: g.category, cents: g.cents, colour: this.categoryColour(g.category) })),
@@ -401,6 +402,10 @@ export class Cockpit {
 			this.deltaEl(sum, last.cents - first.cents, trend.type === "debt" ? "down" : "up");
 			sum.createSpan({ cls: "fm-muted", text: `since ${atLabel(first.date, this.plugin.locale)} (${this.plugin.money(first.cents)})` });
 		}
+		for (const one of this.plugin.series().filter((s) => s.key === trend.key && s.problems.length)) {
+			const problems = section.createDiv({ cls: "fm-problems" });
+			for (const problem of one.problems) problems.createDiv({ text: `${one.label}: ${problem}` });
+		}
 		if (trend.points.length < 2) return;
 		const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
 		const years = last.date.slice(0, 4) !== first.date.slice(0, 4);
@@ -455,13 +460,13 @@ export class Cockpit {
 		// What a column is compared with: the one before it. An added scenario is compared with the snapshot of the
 		// timeline that counts in its month, as on the snapshots screen, when that one is shown. An incomplete
 		// snapshot is compared with nothing: its totals miss lines.
-		const reference = (index: number) => {
+		const references = snapshots.map((snapshot, index) => {
 			if (index < base.length) return index - 1;
-			const snapshot = snapshots[index];
 			if (snapshot.partial) return -1;
 			const before = previousOf(snapshot, all);
 			return before ? base.findIndex((s) => s.path === before.path) : -1;
-		};
+		});
+		const reference = (index: number) => references[index] ?? -1;
 		const table = section.createDiv({ cls: "fm-table-wrap" }).createEl("table", { cls: "fm-table" });
 		const headRow = table.createEl("thead").createEl("tr");
 		headRow.createEl("th", { text: "" });
@@ -649,17 +654,19 @@ export class Cockpit {
 		}
 
 		const before = previousOf(selected, snapshots);
+		// The totals of an incomplete snapshot miss lines, so only its lines are compared.
+		const whole = !selected.partial;
 		const cards = panel.createDiv({ cls: "fm-cards is-compact" });
 		if (kind === "budget") {
 			const t = budgetTotals(selected.lines, rules);
-			const o = before ? budgetTotals(before.lines, rules) : null;
+			const o = before && whole ? budgetTotals(before.lines, rules) : null;
 			this.card(cards, "Income", t.income, o ? t.income - o.income : null, "up");
 			this.card(cards, "Fixed costs", t.expenses, o ? t.expenses - o.expenses : null, "down");
 			this.card(cards, "Savings", t.savings, o ? t.savings - o.savings : null, "up");
 			this.card(cards, "Free for living", t.free, o ? t.free - o.free : null, "up");
 		} else {
 			const t = balanceTotals(selected.lines);
-			const o = before ? balanceTotals(before.lines) : null;
+			const o = before && whole ? balanceTotals(before.lines) : null;
 			this.card(cards, "Net worth", t.net, o ? t.net - o.net : null, "up");
 			this.card(cards, "Assets", t.assets, o ? t.assets - o.assets : null, "up");
 			this.card(cards, "Debts", t.debts, o ? t.debts - o.debts : null, "down");
@@ -693,7 +700,7 @@ export class Cockpit {
 			}
 		}
 		const gone = [...old.values()].filter((l) => !selected.lines.some((n) => n.key === l.key));
-		if (gone.length) panel.createDiv({ cls: "fm-muted fm-gone", text: `No longer here: ${gone.map((l) => `${l.label} (${this.plugin.money(l.cents)})`).join(", ")}.` });
+		if (gone.length && whole) panel.createDiv({ cls: "fm-muted fm-gone", text: `No longer here: ${gone.map((l) => `${l.label} (${this.plugin.money(l.cents)})`).join(", ")}.` });
 		const add = panel.createEl("button", { cls: "fm-chip fm-add-line", attr: { type: "button" } });
 		setIcon(add.createSpan(), "plus");
 		add.createSpan({ text: `Add ${KIND_INFO[kind].line.toLowerCase()}` });
