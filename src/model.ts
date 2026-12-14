@@ -1,0 +1,757 @@
+// The domain rules, free of Obsidian: what a snapshot is, how its table of
+// lines is read and written, and the totals, series and differences the
+// dashboard shows. Amounts are whole cents everywhere.
+
+export type Kind = "budget" | "balance";
+export type Status = "actual" | "projection";
+/** What a budget category does in the sums. */
+export type Role = "income" | "expense" | "savings" | "living";
+export type PositionType = "asset" | "debt";
+
+export const KIND_INFO: Record<Kind, { label: string; icon: string; line: string }> = {
+	budget: { label: "Monthly budget", icon: "wallet", line: "Line" },
+	balance: { label: "Assets and debts", icon: "landmark", line: "Position" },
+};
+
+export interface Line {
+	/** Stable across snapshots, so a line keeps its trend when its label changes. */
+	key: string;
+	label: string;
+	/** Budget: the category. Balance: the group. */
+	category: string;
+	/** Balance only. */
+	type: PositionType;
+	owner: string;
+	cents: number;
+	note: string;
+	/** The row as it stood in the note; columns the plugin does not know are written back from here. */
+	cells: string[];
+}
+
+export interface Snapshot {
+	path: string;
+	kind: Kind;
+	name: string;
+	/** Budget: the first month it counts for, `YYYY-MM`. Balance: its date, `YYYY-MM-DD`. */
+	at: string;
+	status: Status;
+	lines: Line[];
+	/** What could not be read, in words for the reader. */
+	problems: string[];
+}
+
+export type Frontmatter = Record<string, unknown>;
+
+// --- Text helpers ---
+
+/** Lowercase kebab-case, for keys and file names. */
+export function slug(text: string): string {
+	return text
+		.normalize("NFKD")
+		.replace(/[̀-ͯ]/g, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+export function dateKey(date: Date): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function isMonth(text: string): boolean {
+	const m = /^(\d{4})-(\d{2})$/.exec(text);
+	return !!m && +m[2] >= 1 && +m[2] <= 12;
+}
+
+export function isDate(text: string): boolean {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+	if (!m) return false;
+	const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+	return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+/** The month after `month`, both `YYYY-MM`. */
+export function nextMonth(month: string): string {
+	const [y, m] = month.split("-").map(Number);
+	return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+}
+
+// --- Amounts ---
+
+/**
+ * Whole cents from what a person types: `1911.97`, `1.911,97`, `€ 1,911.97`,
+ * `-20`, `1 250`. Null when it is no amount.
+ */
+export function parseAmount(raw: string): number | null {
+	let text = raw.replace(/[\s']/g, "").replace(/\u2212/g, "-");
+	let negative = false;
+	if (/^\(.*\)$/.test(text)) {
+		negative = true;
+		text = text.slice(1, -1);
+	}
+	text = text.replace(/[^\d.,+-]/g, "");
+	if (text.startsWith("-") || text.endsWith("-")) negative = !negative;
+	text = text.replace(/[+-]/g, "");
+	if (!/\d/.test(text)) return null;
+	const lastDot = text.lastIndexOf(".");
+	const lastComma = text.lastIndexOf(",");
+	let decimal = -1;
+	if (lastDot !== -1 && lastComma !== -1) decimal = Math.max(lastDot, lastComma);
+	else {
+		const at = Math.max(lastDot, lastComma);
+		if (at !== -1) {
+			const sep = text[at];
+			const once = text.indexOf(sep) === at;
+			const tail = text.length - at - 1;
+			// One separator with exactly three digits behind it groups thousands (1.250), unless it reads 0.125.
+			if (once && !(tail === 3 && at > 0 && text.slice(0, at) !== "0")) decimal = at;
+		}
+	}
+	const whole = (decimal === -1 ? text : text.slice(0, decimal)).replace(/[.,]/g, "");
+	const fraction = decimal === -1 ? "" : text.slice(decimal + 1).replace(/[.,]/g, "");
+	if (!/^\d*$/.test(whole) || !/^\d*$/.test(fraction)) return null;
+	const cents = Math.round(Number(`${whole || "0"}.${fraction || "0"}`) * 100);
+	if (!Number.isFinite(cents)) return null;
+	return negative ? -cents : cents;
+}
+
+/** `1911.97`: how an amount is stored in a note, never ambiguous. */
+export function storeAmount(cents: number): string {
+	const abs = Math.abs(cents);
+	return `${cents < 0 ? "-" : ""}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+/** The amount as a number for a property (`1911.97`). */
+export function amountNumber(cents: number): number {
+	return cents / 100;
+}
+
+// --- Categories ---
+
+export interface CategoryRule {
+	name: string;
+	role: Role;
+}
+
+export const DEFAULT_CATEGORIES: CategoryRule[] = [
+	{ name: "Income", role: "income" },
+	{ name: "Benefits", role: "income" },
+	{ name: "Housing", role: "expense" },
+	{ name: "Utilities", role: "expense" },
+	{ name: "Transport", role: "expense" },
+	{ name: "Health", role: "expense" },
+	{ name: "Children", role: "expense" },
+	{ name: "Subscriptions", role: "expense" },
+	{ name: "Debts", role: "expense" },
+	{ name: "Savings", role: "savings" },
+	{ name: "Living", role: "living" },
+];
+
+const ROLES: Role[] = ["income", "expense", "savings", "living"];
+
+/** `Name = role` per line; a line without a role is an expense. Bad lines are skipped. */
+export function parseCategories(text: string): CategoryRule[] {
+	const rules: CategoryRule[] = [];
+	for (const raw of text.split(/\r?\n/)) {
+		const [left, right] = raw.split("=");
+		const name = cleanCell(left ?? "");
+		const role = (right ?? "expense").trim().toLowerCase() as Role;
+		if (!name || !ROLES.includes(role)) continue;
+		if (rules.some((r) => r.name.toLowerCase() === name.toLowerCase())) continue;
+		rules.push({ name, role });
+	}
+	return rules;
+}
+
+export function categoriesText(rules: CategoryRule[]): string {
+	return rules.map((r) => `${r.name} = ${r.role}`).join("\n");
+}
+
+/** The role of a category; one the settings do not name is an expense. */
+export function roleOf(category: string, rules: CategoryRule[]): Role {
+	const wanted = category.trim().toLowerCase();
+	return rules.find((r) => r.name.toLowerCase() === wanted)?.role ?? "expense";
+}
+
+/**
+ * The categories of `lines` in a fixed order: those of the settings first, in
+ * their order, then the others by name. The colour of a category follows this
+ * place, so it never changes with what a snapshot happens to hold.
+ */
+export function categoryOrder(names: string[], rules: CategoryRule[]): string[] {
+	const seen = new Map<string, string>();
+	for (const name of names) if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+	const out: string[] = [];
+	for (const rule of rules) {
+		const found = seen.get(rule.name.toLowerCase());
+		if (found !== undefined) {
+			out.push(rule.name);
+			seen.delete(rule.name.toLowerCase());
+		}
+	}
+	return [...out, ...[...seen.values()].sort((a, b) => a.localeCompare(b))];
+}
+
+/** The place of a category among the settings' categories, or -1 for one they do not name. */
+export function categoryIndex(category: string, rules: CategoryRule[]): number {
+	const wanted = category.trim().toLowerCase();
+	return rules.findIndex((r) => r.name.toLowerCase() === wanted);
+}
+
+// --- The table of lines ---
+
+type Field = "label" | "category" | "type" | "owner" | "amount" | "note" | "key";
+
+const HEADER_FIELD: Record<string, Field> = {
+	line: "label",
+	position: "label",
+	item: "label",
+	name: "label",
+	post: "label",
+	category: "category",
+	group: "category",
+	rubriek: "category",
+	groep: "category",
+	type: "type",
+	kind: "type",
+	soort: "type",
+	owner: "owner",
+	eigenaar: "owner",
+	amount: "amount",
+	balance: "amount",
+	bedrag: "amount",
+	saldo: "amount",
+	note: "note",
+	notes: "note",
+	notitie: "note",
+	toelichting: "note",
+	key: "key",
+	id: "key",
+};
+
+const COLUMNS: Record<Kind, { field: Field; header: string }[]> = {
+	budget: [
+		{ field: "label", header: "Line" },
+		{ field: "category", header: "Category" },
+		{ field: "amount", header: "Amount" },
+		{ field: "note", header: "Note" },
+		{ field: "key", header: "Key" },
+	],
+	balance: [
+		{ field: "label", header: "Position" },
+		{ field: "type", header: "Type" },
+		{ field: "category", header: "Group" },
+		{ field: "owner", header: "Owner" },
+		{ field: "amount", header: "Amount" },
+		{ field: "note", header: "Note" },
+		{ field: "key", header: "Key" },
+	],
+};
+
+/** One line of text without the characters that would break a table cell. */
+export function cleanCell(text: string): string {
+	return text.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function splitRow(line: string): string[] | null {
+	const text = line.trim();
+	if (!text.startsWith("|")) return null;
+	const cells: string[] = [];
+	let current = "";
+	for (let i = 1; i < text.length; i++) {
+		const ch = text[i];
+		if (ch === "\\" && text[i + 1] === "|") {
+			current += "|";
+			i++;
+		} else if (ch === "|") {
+			cells.push(current.trim());
+			current = "";
+		} else current += ch;
+	}
+	if (current.trim()) cells.push(current.trim());
+	return cells;
+}
+
+const isDivider = (cells: string[]) => cells.length > 0 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+
+function parseType(text: string): PositionType | null {
+	const t = text.trim().toLowerCase();
+	if (["asset", "assets", "bezit", "bezitting"].includes(t)) return "asset";
+	if (["debt", "debts", "liability", "schuld"].includes(t)) return "debt";
+	return null;
+}
+
+interface FoundTable {
+	/** Line numbers of the header and of the line after the last row. */
+	start: number;
+	end: number;
+	headers: string[];
+	fields: (Field | null)[];
+	rows: string[][];
+}
+
+/** The first table with an amount column, outside code fences. */
+function findTable(lines: string[]): FoundTable | null {
+	let fence: string | null = null;
+	for (let i = 0; i < lines.length - 1; i++) {
+		const mark = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
+		if (mark) {
+			if (fence === null) fence = mark[1][0];
+			else if (fence === mark[1][0]) fence = null;
+			continue;
+		}
+		if (fence !== null) continue;
+		const headers = splitRow(lines[i]);
+		const divider = splitRow(lines[i + 1]);
+		if (!headers || !divider || !isDivider(divider)) continue;
+		const fields: (Field | null)[] = headers.map((h) => (Object.prototype.hasOwnProperty.call(HEADER_FIELD, h.toLowerCase()) ? HEADER_FIELD[h.toLowerCase()] : null));
+		// A column name counts once: a second "Note" is an unknown column and is kept as it is.
+		for (const [index, field] of fields.entries()) if (field && fields.indexOf(field) !== index) fields[index] = null;
+		if (!fields.includes("amount") || !fields.includes("label")) continue;
+		const rows: string[][] = [];
+		let end = i + 2;
+		for (; end < lines.length; end++) {
+			const cells = splitRow(lines[end]);
+			if (!cells) break;
+			rows.push(cells);
+		}
+		return { start: i, end, headers, fields, rows };
+	}
+	return null;
+}
+
+export interface ParsedTable {
+	lines: Line[];
+	problems: string[];
+	/** False when the note has no table of lines yet. */
+	found: boolean;
+}
+
+/** The lines in a note's text. A row without a label is skipped; one without a readable amount is a problem. */
+export function parseLines(content: string): ParsedTable {
+	const table = findTable(content.split(/\r?\n/));
+	if (!table) return { lines: [], problems: [], found: false };
+	const lines: Line[] = [];
+	const problems: string[] = [];
+	const used = new Set<string>();
+	const cell = (row: string[], field: Field) => {
+		const at = table.fields.indexOf(field);
+		return at === -1 ? "" : (row[at] ?? "");
+	};
+	for (const row of table.rows) {
+		const label = cell(row, "label");
+		if (!label) continue;
+		const cents = parseAmount(cell(row, "amount"));
+		if (cents === null) problems.push(`"${label}" has no readable amount and counts as 0.`);
+		let key = slug(cell(row, "key")) || slug(label) || "line";
+		if (used.has(key)) {
+			let n = 2;
+			while (used.has(`${key}-${n}`)) n++;
+			problems.push(`"${label}" has the same key as another line; it counts as "${key}-${n}".`);
+			key = `${key}-${n}`;
+		}
+		used.add(key);
+		lines.push({
+			key,
+			label,
+			category: cell(row, "category"),
+			type: parseType(cell(row, "type")) ?? "asset",
+			owner: cell(row, "owner"),
+			cents: cents ?? 0,
+			note: cell(row, "note"),
+			cells: row,
+		});
+	}
+	return { lines, problems, found: true };
+}
+
+const escapeCell = (text: string) => cleanCell(text).replace(/\|/g, "\\|");
+
+function fieldText(line: Line, field: Field): string {
+	switch (field) {
+		case "label":
+			return line.label;
+		case "category":
+			return line.category;
+		case "type":
+			return line.type;
+		case "owner":
+			return line.owner;
+		case "amount":
+			return storeAmount(line.cents);
+		case "note":
+			return line.note;
+		case "key":
+			return line.key;
+	}
+}
+
+function renderTable(headers: string[], fields: (Field | null)[], lines: Line[]): string[] {
+	const out = [`| ${headers.map(escapeCell).join(" | ")} |`, `| ${fields.map((f) => (f === "amount" ? "---:" : "---")).join(" | ")} |`];
+	for (const line of lines) {
+		const cells = fields.map((field, index) => escapeCell(field ? fieldText(line, field) : (line.cells[index] ?? "")));
+		out.push(`| ${cells.join(" | ")} |`);
+	}
+	return out;
+}
+
+/**
+ * The note with its table replaced by `lines`; everything else stays byte for
+ * byte. Columns the note has and the plugin does not know are kept; columns
+ * the plugin needs are added at the end. A note without a table gets one
+ * before `beforeHeading` (the Activity section has to stay last) or at the end.
+ */
+export function writeLines(content: string, kind: Kind, lines: Line[], beforeHeading = "Activity"): string {
+	const eol = content.includes("\r\n") ? "\r\n" : "\n";
+	const text = content.split(/\r?\n/);
+	const table = findTable(text);
+	if (table) {
+		const headers = [...table.headers];
+		const fields = [...table.fields];
+		for (const column of COLUMNS[kind])
+			if (!fields.includes(column.field)) {
+				headers.push(column.header);
+				fields.push(column.field);
+			}
+		// Cells of unknown columns sit at their old place; a new column starts empty.
+		const rendered = renderTable(headers, fields, lines);
+		return [...text.slice(0, table.start), ...rendered, ...text.slice(table.end)].join(eol);
+	}
+	const rendered = renderTable(
+		COLUMNS[kind].map((c) => c.header),
+		COLUMNS[kind].map((c) => c.field),
+		lines,
+	);
+	const at = text.findIndex((l) => l.trimEnd() === `## ${beforeHeading}`);
+	if (at !== -1) {
+		const head = text.slice(0, at);
+		while (head.length && !head[head.length - 1].trim()) head.pop();
+		return [...head, ...(head.length ? [""] : []), ...rendered, "", ...text.slice(at)].join(eol);
+	}
+	const head = [...text];
+	while (head.length && !head[head.length - 1].trim()) head.pop();
+	return [...head, ...(head.length ? [""] : []), ...rendered, ""].join(eol);
+}
+
+/** A key for a new line that no line of the snapshot uses yet. */
+export function newKey(label: string, lines: Line[]): string {
+	const base = slug(label) || "line";
+	const used = new Set(lines.map((l) => l.key));
+	if (!used.has(base)) return base;
+	let n = 2;
+	while (used.has(`${base}-${n}`)) n++;
+	return `${base}-${n}`;
+}
+
+// --- Snapshots ---
+
+export function parseKind(value: unknown): Kind | null {
+	const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+	return text === "budget" || text === "balance" ? text : null;
+}
+
+function text(value: unknown): string {
+	if (typeof value === "string") return value.trim();
+	if (typeof value === "number") return String(value);
+	if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
+	return "";
+}
+
+const FRONTMATTER = /^---\r?\n(?:[\s\S]*?\r?\n)??---(?:\r?\n|$)/;
+
+/** The first `# ` heading under the properties, outside code; empty when there is none. */
+export function titleOf(content: string): string {
+	let fence: string | null = null;
+	for (const line of content.replace(FRONTMATTER, "").split(/\r?\n/)) {
+		const mark = /^\s*(`{3,}|~{3,})/.exec(line);
+		if (mark) {
+			if (fence === null) fence = mark[1][0];
+			else if (fence === mark[1][0]) fence = null;
+			continue;
+		}
+		if (fence === null && /^# \S/.test(line)) return line.slice(2).trim();
+	}
+	return "";
+}
+
+/** The note with its first `# ` heading set to `title`; null when it has none. */
+export function withTitle(content: string, title: string): string | null {
+	const old = titleOf(content);
+	if (!old) return null;
+	const head = FRONTMATTER.exec(content)?.[0] ?? "";
+	const body = content.slice(head.length);
+	const at = body.search(/^# \S.*$/m);
+	if (at === -1) return null;
+	return head + body.slice(0, at) + body.slice(at).replace(/^# .*$/m, () => `# ${cleanCell(title)}`);
+}
+
+/** The `finance` property as the note's text has it, for a note the metadata cache has not read yet. */
+export function kindInText(content: string): Kind | null {
+	const head = FRONTMATTER.exec(content)?.[0] ?? "";
+	return parseKind(/^finance:\s*["']?([A-Za-z]+)["']?\s*$/m.exec(head)?.[1]);
+}
+
+/**
+ * The snapshot in a note, or null when the note is none: it needs a `finance`
+ * property of `budget` or `balance`. A snapshot without a usable `period` or
+ * `date` is still shown, with a problem, at the start of time.
+ */
+export function toSnapshot(path: string, fm: Frontmatter, content: string): Snapshot | null {
+	const kind = parseKind(fm.finance);
+	if (!kind) return null;
+	const parsed = parseLines(content);
+	const problems = [...parsed.problems];
+	if (!parsed.found) problems.push("This note has no table of lines yet.");
+	const base = path.split("/").pop()?.replace(/\.md$/i, "") ?? path;
+	const raw = text(kind === "budget" ? fm.period : fm.date);
+	let at = raw;
+	if (kind === "budget") {
+		if (isDate(raw)) at = raw.slice(0, 7);
+		if (!isMonth(at)) {
+			problems.push(`The property "period" should be a month such as 2026-12.`);
+			at = "";
+		}
+	} else if (!isDate(at)) {
+		if (isMonth(raw)) at = `${raw}-01`;
+		else {
+			problems.push(`The property "date" should be a date such as 2026-12-31.`);
+			at = "";
+		}
+	}
+	return {
+		path,
+		kind,
+		name: text(fm.name) || titleOf(content) || base,
+		at,
+		status: text(fm.status).toLowerCase() === "projection" ? "projection" : "actual",
+		lines: parsed.lines,
+		problems,
+	};
+}
+
+/**
+ * In time order. For the same month a projection comes before an actual one,
+ * so the actual one counts; then by name and path.
+ */
+export function sortSnapshots(snapshots: Snapshot[]): Snapshot[] {
+	return [...snapshots].sort(
+		(a, b) =>
+			a.at.localeCompare(b.at) ||
+			(a.status === b.status ? 0 : a.status === "projection" ? -1 : 1) ||
+			a.name.localeCompare(b.name) ||
+			a.path.localeCompare(b.path),
+	);
+}
+
+/** The snapshot before `snapshot` in time order, or null. */
+export function previousOf(snapshot: Snapshot, snapshots: Snapshot[]): Snapshot | null {
+	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === snapshot.kind));
+	const at = sorted.findIndex((s) => s.path === snapshot.path);
+	return at > 0 ? sorted[at - 1] : null;
+}
+
+// --- Totals ---
+
+export interface BudgetTotals {
+	income: number;
+	expenses: number;
+	savings: number;
+	/** The chosen budget for daily living. */
+	living: number;
+	/** Income minus fixed costs and savings: what is there for daily living. */
+	free: number;
+	/** `free` minus the living budget. */
+	left: number;
+}
+
+export function budgetTotals(lines: Line[], rules: CategoryRule[]): BudgetTotals {
+	const sum: Record<Role, number> = { income: 0, expense: 0, savings: 0, living: 0 };
+	for (const line of lines) sum[roleOf(line.category, rules)] += line.cents;
+	const free = sum.income - sum.expense - sum.savings;
+	return { income: sum.income, expenses: sum.expense, savings: sum.savings, living: sum.living, free, left: free - sum.living };
+}
+
+export interface BalanceTotals {
+	assets: number;
+	debts: number;
+	net: number;
+}
+
+export function balanceTotals(lines: Line[]): BalanceTotals {
+	let assets = 0;
+	let debts = 0;
+	for (const line of lines)
+		if (line.type === "debt") debts += line.cents;
+		else assets += line.cents;
+	return { assets, debts, net: assets - debts };
+}
+
+/** The totals as properties of the note, so Bases and search can use them. */
+export function totalProperties(kind: Kind, lines: Line[], rules: CategoryRule[]): Record<string, number> {
+	if (kind === "budget") {
+		const t = budgetTotals(lines, rules);
+		return { income: amountNumber(t.income), expenses: amountNumber(t.expenses), savings: amountNumber(t.savings), free: amountNumber(t.free) };
+	}
+	const t = balanceTotals(lines);
+	return { assets: amountNumber(t.assets), debts: amountNumber(t.debts), net_worth: amountNumber(t.net) };
+}
+
+/** The sum per category, in the order of `order`. */
+export function byCategory(lines: Line[], order: string[]): { category: string; cents: number; lines: Line[] }[] {
+	const groups = new Map<string, { category: string; cents: number; lines: Line[] }>();
+	for (const name of order) groups.set(name.toLowerCase(), { category: name, cents: 0, lines: [] });
+	for (const line of lines) {
+		const id = line.category.toLowerCase();
+		let group = groups.get(id);
+		if (!group) {
+			group = { category: line.category, cents: 0, lines: [] };
+			groups.set(id, group);
+		}
+		group.cents += line.cents;
+		group.lines.push(line);
+	}
+	return [...groups.values()].filter((g) => g.lines.length > 0);
+}
+
+// --- Series ---
+
+export interface MonthPoint {
+	month: string;
+	/** The snapshot that counts for this month. */
+	snapshot: Snapshot;
+	/** True in the first month of a snapshot. */
+	starts: boolean;
+}
+
+/**
+ * One point per month, from the first snapshot's month to the last one's or
+ * `until` (the current month), whichever is later. A snapshot counts until
+ * the next one starts. At most `limit` months, the latest.
+ */
+export function budgetSeries(snapshots: Snapshot[], until: string, limit = 36): MonthPoint[] {
+	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === "budget" && s.at));
+	if (!sorted.length) return [];
+	const last = sorted[sorted.length - 1].at;
+	const end = isMonth(until) && until > last ? until : last;
+	const points: MonthPoint[] = [];
+	let index = 0;
+	for (let month = sorted[0].at; month <= end; month = nextMonth(month)) {
+		let starts = false;
+		while (index + 1 < sorted.length && sorted[index + 1].at <= month) index++;
+		if (sorted[index].at === month) starts = true;
+		points.push({ month, snapshot: sorted[index], starts });
+	}
+	return points.slice(-limit);
+}
+
+/** The budget snapshot that counts for `month`, or null before the first one. */
+export function effectiveBudget(snapshots: Snapshot[], month: string): Snapshot | null {
+	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === "budget" && s.at && s.at <= month));
+	return sorted.length ? sorted[sorted.length - 1] : null;
+}
+
+// --- Differences ---
+
+export interface LineChange {
+	key: string;
+	label: string;
+	category: string;
+	/** Null when the line is new. */
+	before: number | null;
+	/** Null when the line is gone. */
+	after: number | null;
+	/** `after - before`, with a missing side as 0. */
+	delta: number;
+}
+
+/** What changed from `before` to `after`, by key: new, gone and changed lines, largest change first. */
+export function diffLines(before: Line[], after: Line[]): LineChange[] {
+	const old = new Map(before.map((l) => [l.key, l]));
+	const changes: LineChange[] = [];
+	for (const line of after) {
+		const was = old.get(line.key);
+		old.delete(line.key);
+		if (!was) changes.push({ key: line.key, label: line.label, category: line.category, before: null, after: line.cents, delta: line.cents });
+		else if (was.cents !== line.cents) changes.push({ key: line.key, label: line.label, category: line.category, before: was.cents, after: line.cents, delta: line.cents - was.cents });
+	}
+	for (const line of old.values()) changes.push({ key: line.key, label: line.label, category: line.category, before: line.cents, after: null, delta: -line.cents });
+	return changes.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a.label.localeCompare(b.label));
+}
+
+export interface CompareRow {
+	key: string;
+	label: string;
+	category: string;
+	type: PositionType;
+	/** One amount per snapshot; null where the snapshot has no such line. */
+	cents: (number | null)[];
+}
+
+/** Every line of `snapshots` side by side, by key; the label and category of the latest snapshot that has the line. */
+export function compareRows(snapshots: Snapshot[]): CompareRow[] {
+	const rows = new Map<string, CompareRow>();
+	for (const [index, snapshot] of snapshots.entries())
+		for (const line of snapshot.lines) {
+			let row = rows.get(line.key);
+			if (!row) {
+				row = { key: line.key, label: line.label, category: line.category, type: line.type, cents: snapshots.map(() => null) };
+				rows.set(line.key, row);
+			}
+			row.label = line.label;
+			row.category = line.category;
+			row.type = line.type;
+			row.cents[index] = line.cents;
+		}
+	return [...rows.values()];
+}
+
+// --- New snapshots ---
+
+/** The lines of a copy: same keys, labels and amounts, without cells of unknown columns shifting. */
+export function copyLines(lines: Line[]): Line[] {
+	return lines.map((l) => ({ ...l, cells: [...l.cells] }));
+}
+
+/** A complete table for a new note. */
+export function newTable(kind: Kind, lines: Line[]): string {
+	return renderTable(
+		COLUMNS[kind].map((c) => c.header),
+		COLUMNS[kind].map((c) => c.field),
+		lines.map((l) => ({ ...l, cells: [] })),
+	).join("\n");
+}
+
+/** `2026-12` → `December 2026`; a date → `31 December 2026`. */
+export function atLabel(at: string, locale?: string): string {
+	if (isMonth(at)) {
+		const [y, m] = at.split("-").map(Number);
+		return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, 1)));
+	}
+	if (isDate(at)) {
+		const [y, m, d] = at.split("-").map(Number);
+		return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+	}
+	return "No date";
+}
+
+/** `Dec` or `Dec 26` for an axis. */
+export function shortMonth(month: string, withYear: boolean, locale?: string): string {
+	const [y, m] = month.split("-").map(Number);
+	const name = new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, 1)));
+	return withYear ? `${name} ${String(y).slice(2)}` : name;
+}
+
+export function formatMoney(cents: number, currency: string, locale?: string, whole = false): string {
+	try {
+		return new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: whole ? 0 : 2, minimumFractionDigits: whole ? 0 : 2 }).format(cents / 100);
+	} catch {
+		return `${currency} ${storeAmount(cents)}`;
+	}
+}
+
+/** `+€ 150` or `−€ 20`; empty for no change. */
+export function formatDelta(cents: number, currency: string, locale?: string): string {
+	if (cents === 0) return "";
+	return `${cents > 0 ? "+" : "−"}${formatMoney(Math.abs(cents), currency, locale)}`;
+}

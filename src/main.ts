@@ -1,0 +1,394 @@
+import { FileSystemAdapter, getLanguage, normalizePath, Notice, Plugin, TFile, TFolder } from "obsidian";
+import { normalizeSettings, type FinanceSettings } from "./config.ts";
+import {
+	applyEventProperties,
+	DEFAULT_STYLE,
+	eventHeader,
+	eventPath,
+	eventSlug,
+	markProcessed,
+	plainPath,
+	PROFILE_PATH,
+	styleFromProfile,
+	type VaultStyle,
+} from "./events.ts";
+import {
+	copyLines,
+	dateKey,
+	formatDelta,
+	formatMoney,
+	kindInText,
+	newTable,
+	parseKind,
+	parseLines,
+	sortSnapshots,
+	toSnapshot,
+	totalProperties,
+	withTitle,
+	writeLines,
+	type Frontmatter,
+	type Kind,
+	type Line,
+	type Snapshot,
+	type Status,
+} from "./model.ts";
+import { NewSnapshotModal } from "./modals.ts";
+import { FinanceSettingTab } from "./settings.ts";
+import { FINANCE_VIEW, FinanceView } from "./view.ts";
+
+export interface NewSnapshot {
+	kind: Kind;
+	name: string;
+	/** `YYYY-MM` for a budget, `YYYY-MM-DD` for a balance. */
+	at: string;
+	status: Status;
+	/** The snapshot whose lines the new one starts with. */
+	from: Snapshot | null;
+}
+
+export default class FinanceManager extends Plugin {
+	settings: FinanceSettings = normalizeSettings(undefined);
+	style: VaultStyle = DEFAULT_STYLE;
+
+	/** Every snapshot in the vault by path; null until the first read is done. */
+	private index: Map<string, Snapshot> | null = null;
+	private building: Promise<void> | null = null;
+
+	async onload(): Promise<void> {
+		this.settings = normalizeSettings(await this.loadData());
+		this.registerView(FINANCE_VIEW, (leaf) => new FinanceView(leaf, this));
+		this.addRibbonIcon("wallet", "Open finance cockpit", () => void this.openCockpit());
+		this.addCommand({ id: "open-cockpit", name: "Open cockpit", callback: () => void this.openCockpit() });
+		this.addCommand({ id: "new-budget-snapshot", name: "New budget snapshot", callback: () => this.openNew("budget") });
+		this.addCommand({ id: "new-balance-snapshot", name: "New assets and debts snapshot", callback: () => this.openNew("balance") });
+		this.addSettingTab(new FinanceSettingTab(this.app, this));
+		this.watch();
+	}
+
+	onunload(): void {
+		if (this.timer !== null) window.clearTimeout(this.timer);
+		this.timer = null;
+		this.listeners.clear();
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		this.notify();
+	}
+
+	async onExternalSettingsChange(): Promise<void> {
+		this.settings = normalizeSettings(await this.loadData());
+		this.notify();
+	}
+
+	async openCockpit(kind?: Kind): Promise<void> {
+		const { workspace } = this.app;
+		const leaf = workspace.getLeavesOfType(FINANCE_VIEW)[0] ?? workspace.getLeaf("tab");
+		await leaf.setViewState({ type: FINANCE_VIEW, active: true, state: kind ? { kind } : {} });
+		await workspace.revealLeaf(leaf);
+	}
+
+	openNew(kind: Kind, from?: Snapshot | null): void {
+		const all = this.snapshots(kind);
+		new NewSnapshotModal(this.app, this, kind, from === undefined ? (all[all.length - 1] ?? null) : from).open();
+	}
+
+	async openNote(path: string): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (file instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(file);
+	}
+
+	// --- Showing amounts ---
+
+	get locale(): string | undefined {
+		try {
+			const language = getLanguage();
+			return Intl.NumberFormat.supportedLocalesOf([language]).length ? language : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	money(cents: number, whole = false): string {
+		return formatMoney(cents, this.settings.currency, this.locale, whole);
+	}
+
+	delta(cents: number): string {
+		return formatDelta(cents, this.settings.currency, this.locale);
+	}
+
+	// --- Reading ---
+
+	/** True once every snapshot has been read. */
+	get ready(): boolean {
+		return this.index !== null;
+	}
+
+	/** The snapshots of one kind, in time order. */
+	snapshots(kind: Kind): Snapshot[] {
+		if (!this.index) return [];
+		return sortSnapshots([...this.index.values()].filter((s) => s.kind === kind));
+	}
+
+	snapshotAt(path: string): Snapshot | null {
+		return this.index?.get(path) ?? null;
+	}
+
+	private isSnapshot(file: TFile): boolean {
+		return file.extension === "md" && parseKind(this.app.metadataCache.getFileCache(file)?.frontmatter?.finance) !== null;
+	}
+
+	private async read(file: TFile, content?: string): Promise<Snapshot | null> {
+		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		if (!fm || parseKind(fm.finance) === null) return null;
+		return toSnapshot(file.path, { ...fm }, content ?? (await this.app.vault.cachedRead(file)));
+	}
+
+	private build(): Promise<void> {
+		this.building ??= (async () => {
+			await this.loadStyle();
+			const index = new Map<string, Snapshot>();
+			for (const file of this.app.vault.getMarkdownFiles()) {
+				if (!this.isSnapshot(file)) continue;
+				try {
+					const snapshot = await this.read(file);
+					if (snapshot) index.set(file.path, snapshot);
+				} catch (error) {
+					console.error(`Finance Manager: could not read ${file.path}`, error);
+				}
+			}
+			this.index = index;
+			this.building = null;
+			this.notify();
+		})();
+		return this.building;
+	}
+
+	private async loadStyle(): Promise<void> {
+		let toml: string | null = null;
+		try {
+			if (await this.app.vault.adapter.exists(PROFILE_PATH)) toml = await this.app.vault.adapter.read(PROFILE_PATH);
+		} catch (error) {
+			console.error("Finance Manager: could not read the Bubble Vault profile", error);
+		}
+		this.style = styleFromProfile(toml);
+	}
+
+	// --- Watching ---
+
+	private listeners = new Set<() => void>();
+	private timer: number | null = null;
+
+	/** Calls `listener` (debounced) when a snapshot or a setting changes; returns an unsubscribe. */
+	onChange(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	private notify(): void {
+		if (this.timer !== null) window.clearTimeout(this.timer);
+		this.timer = window.setTimeout(() => {
+			this.timer = null;
+			for (const listener of this.listeners) listener();
+		}, 80);
+	}
+
+	private watch(): void {
+		this.registerEvent(
+			this.app.metadataCache.on("changed", (file, data) => {
+				if (!this.index) return;
+				const had = this.index.has(file.path);
+				if (!had && !this.isSnapshot(file)) return;
+				void this.read(file, data).then((snapshot) => {
+					if (!this.index) return;
+					if (snapshot) this.index.set(file.path, snapshot);
+					else this.index.delete(file.path);
+					this.notify();
+				});
+			}),
+		);
+		this.registerEvent(
+			this.app.vault.on("delete", (file) => {
+				if (this.index?.delete(file.path)) this.notify();
+			}),
+		);
+		this.registerEvent(
+			this.app.vault.on("rename", (file, oldPath) => {
+				const old = this.index?.get(oldPath);
+				if (!this.index || !old) return;
+				this.index.delete(oldPath);
+				this.index.set(file.path, { ...old, path: file.path });
+				this.notify();
+			}),
+		);
+		// The metadata cache is complete once the layout is ready and links are resolved.
+		this.app.workspace.onLayoutReady(() => void this.build());
+		this.registerEvent(
+			this.app.metadataCache.on("resolved", () => {
+				if (!this.index && !this.building) void this.build();
+			}),
+		);
+	}
+
+	// --- Writing ---
+
+	/** Writes run one after the other, so quick edits never lose one another. */
+	private writes: Promise<unknown> = Promise.resolve();
+
+	private queue<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.writes.then(work);
+		this.writes = run.catch(() => undefined);
+		return run;
+	}
+
+	private async report(work: Promise<unknown>, done?: string): Promise<boolean> {
+		try {
+			await work;
+			if (done) new Notice(done);
+			return true;
+		} catch (error) {
+			console.error("Finance Manager:", error);
+			new Notice(`Finance Manager: ${error instanceof Error ? error.message : "could not save."} Nothing else was changed.`);
+			return false;
+		}
+	}
+
+	private fileAt(path: string): TFile {
+		const file = this.app.vault.getAbstractFileByPath(path);
+		if (!(file instanceof TFile)) throw new Error(`${path} no longer exists.`);
+		return file;
+	}
+
+	/**
+	 * Changes the lines of a snapshot: `change` gets the lines as the note has
+	 * them now and returns the new ones. Only the table and the totals in the
+	 * properties are rewritten.
+	 */
+	editLines(path: string, change: (lines: Line[]) => Line[], done?: string): Promise<boolean> {
+		return this.report(
+			this.queue(async () => {
+				const file = this.fileAt(path);
+				// The note's own text says what it is: the metadata cache may not have read a new note yet.
+				const kind = kindInText(await this.app.vault.read(file));
+				if (!kind) throw new Error(`${path} is not a snapshot.`);
+				let lines: Line[] = [];
+				const content = await this.app.vault.process(file, (text) => {
+					lines = change(copyLines(parseLines(text).lines));
+					return writeLines(text, kind, lines, this.style.activityHeading);
+				});
+				await this.app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
+					for (const [key, value] of Object.entries(totalProperties(kind, lines, this.settings.categories))) fm[key] = value;
+				});
+				const old = this.index?.get(path);
+				if (this.index && old) {
+					const parsed = parseLines(content);
+					this.index.set(path, { ...old, lines: parsed.lines, problems: old.problems.filter((p) => p.startsWith("The property")).concat(parsed.problems) });
+					this.notify();
+				}
+			}),
+			done,
+		);
+	}
+
+	/** Changes a snapshot's name, month or date, and status. */
+	editMeta(snapshot: Snapshot, meta: { name: string; at: string; status: Status }): Promise<boolean> {
+		return this.report(
+			this.queue(async () => {
+				const file = this.fileAt(snapshot.path);
+				// The name is the note's title; a `name` property is used only by a note that has one or has no title.
+				let titled = false;
+				if (this.app.metadataCache.getFileCache(file)?.frontmatter?.name === undefined)
+					await this.app.vault.process(file, (text) => {
+						const next = withTitle(text, meta.name);
+						titled = next !== null;
+						return next ?? text;
+					});
+				await this.app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
+					if (!titled) fm.name = meta.name;
+					fm[snapshot.kind === "budget" ? "period" : "date"] = meta.at;
+					fm.status = meta.status;
+				});
+			}),
+			`${meta.name}: saved`,
+		);
+	}
+
+	/** True when new snapshots are Bubble Vault event packages. */
+	get useEvents(): boolean {
+		return this.settings.layout === "events" || (this.settings.layout === "auto" && this.style.profile);
+	}
+
+	/** Creates the note of a new snapshot, with the lines of `from` when given, and returns its path. */
+	async createSnapshot(add: NewSnapshot): Promise<string | null> {
+		let created: string | null = null;
+		await this.report(
+			this.queue(async () => {
+				const today = dateKey(new Date());
+				const folder = this.settings.folders[add.kind];
+				const lines = add.from ? copyLines(add.from.lines) : [];
+				const table = newTable(add.kind, lines);
+				let path: string;
+				let body: string;
+				const events = this.useEvents;
+				if (events) {
+					const name = eventSlug(today, this.settings.prefixes[add.kind], add.name);
+					path = normalizePath(eventPath(folder, name));
+					const pkg = path.slice(0, path.lastIndexOf("/"));
+					body = `\n${eventHeader(this.style, add.name, folder, pkg, this.basePath(), this.eventStatus())}\n${table}\n`;
+				} else {
+					path = normalizePath(plainPath(folder, add.at, add.name));
+					body = `\n# ${add.name}\n\n${table}\n`;
+				}
+				if (this.app.vault.getAbstractFileByPath(path)) throw new Error(`${path} already exists; choose another name.`);
+				await this.ensureFolder(path.slice(0, path.lastIndexOf("/")));
+				const file = await this.app.vault.create(path, body);
+				try {
+					await this.app.fileManager.processFrontMatter(file, (fm: Frontmatter) => {
+						fm.finance = add.kind;
+						fm[add.kind === "budget" ? "period" : "date"] = add.at;
+						fm.status = add.status;
+						for (const [key, value] of Object.entries(totalProperties(add.kind, lines, this.settings.categories))) fm[key] = value;
+						if (events) {
+							applyEventProperties(fm, this.style, `finance-${add.kind}`, today);
+							markProcessed(fm, folder, today);
+						}
+					});
+				} catch (error) {
+					await this.app.fileManager.trashFile(file).catch(() => undefined);
+					throw error;
+				}
+				created = path;
+			}),
+			`${add.name}: created`,
+		);
+		return created;
+	}
+
+	/** The vault's folder on disk, for the Finder button; null on mobile. */
+	private basePath(): string | null {
+		const adapter = this.app.vault.adapter;
+		return adapter instanceof FileSystemAdapter ? adapter.getBasePath() : null;
+	}
+
+	/** The status embed under an event's owner: from the profile, else Bubble Vault's status base when the vault has it. */
+	private eventStatus(): string {
+		if (this.style.eventStatus) return this.style.eventStatus;
+		return this.app.vault.getFiles().some((f) => f.name === "vault-event-status.base") ? "vault-event-status.base#Wiki status" : "";
+	}
+
+	private async ensureFolder(folder: string): Promise<void> {
+		if (!folder || folder === "/") return;
+		let path = "";
+		for (const part of folder.split("/")) {
+			path = path ? `${path}/${part}` : part;
+			const existing = this.app.vault.getAbstractFileByPath(path);
+			if (existing instanceof TFolder) continue;
+			if (existing) throw new Error(`${path} is a file, not a folder.`);
+			try {
+				await this.app.vault.createFolder(path);
+			} catch (error) {
+				if (!(this.app.vault.getAbstractFileByPath(path) instanceof TFolder)) throw error;
+			}
+		}
+	}
+}
