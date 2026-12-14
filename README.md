@@ -2,13 +2,9 @@
 
 ![Money Snapshots: your money, one moment at a time. See what your month costs, what you own and owe, and how both change. Next to it the budget dashboard with key figures and a chart per month.](docs/images/hero.png)
 
-**[Get started](#get-started)** · for [Obsidian](https://obsidian.md) · version 0.1.0, not released yet
+**[Get started](#get-started)** · a plugin for [Obsidian](https://obsidian.md) · early version, installed by hand for now
 
 ## See it
-
-![The budget dashboard in a dark theme: key figures for this month and a chart of fixed costs per month by category, with projected months drawn lighter](docs/images/budget-dashboard.png)
-
-*See this month at a glance, and the months ahead that you already planned.*
 
 ![Snapshots side by side with the Children category opened, with the change from one snapshot to the next under each amount](docs/images/side-by-side.png)
 
@@ -31,10 +27,10 @@ All figures in the screenshots are invented.
 
 You want to know where you stand, not to log every purchase. Twice a year you open a spreadsheet, type in the rent, the insurance and the savings again, and lose the old version. When something big is coming, a new job, a move, a child, you want to see what it does to the month before it happens.
 
-Money Snapshots keeps two things, each as a series of snapshots: what the month costs, and what you own and owe.
+Money Snapshots keeps two things, each on its own tab: your *Monthly budget* (what the month costs) and your *Assets and debts* (what you own and owe). A snapshot is the whole picture at one moment, with a name such as *After the summer* or *Second child*.
 
-- **You see where the money goes.** Income, fixed costs, savings and what is left for living, per month, with what changed since last time.
-- **You can plan ahead.** Make a snapshot for a month that has not come yet and mark it as a projection. When that month arrives, the real one takes its place.
+- **You see where the money goes.** Income, fixed costs, savings and what is left for living, per month, with a list of what changed since the previous snapshot.
+- **You can plan ahead.** Make a snapshot for a month that has not come yet and mark it as a projection; the dashboard draws it lighter. When that month arrives, the real one takes its place.
 - **You do it once per change.** A snapshot counts until the next one starts, and a new one begins as a copy of the last, so you only change what differs.
 - **It stays yours.** Every snapshot is an ordinary note with a table. You can read and edit it without this plugin, and nothing leaves your vault.
 
@@ -44,7 +40,7 @@ There are no transactions and no bank import. Money Snapshots is a record-keepin
 
 Money Snapshots is not in the community catalog yet. Until then:
 
-1. Build it (`npm ci && npm run build`) and copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
+1. Build it (`npm ci && npm run build`, with Node 22.18 or later) and copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
 2. Click the wallet in the ribbon, or run **Money Snapshots: Open cockpit**.
 3. Pick a tab and click **New snapshot**: choose the month (or the date, for assets and debts), give it a name and add your lines.
 
@@ -64,6 +60,6 @@ A snapshot is one Markdown note with a `finance` property and a table of lines; 
 
 Version 0.1.0, not released yet; see the [changelog](CHANGELOG.md). Tested on desktop (Linux), not yet on mobile.
 
-Money Snapshots reads the notes in your vault that have a `finance` property, and to find them it goes through the list of your Markdown notes. It writes snapshot notes in the folders you chose, through Obsidian's own file API. In a vault with Bubble Vault it also reads `.bubble-vault/profile.toml`, looks through the file list for the vault's status view, and can put a Finder link with the vault's folder on your disk in a new snapshot note, as other events in that vault have. It makes no network requests, collects nothing and has no telemetry.
+Money Snapshots reads the notes in your vault that have a `finance` property, and to find them it goes through the list of your Markdown notes. It makes new snapshot notes in the folders you chose and changes a snapshot note, wherever it lives, only when you edit it in the cockpit, through Obsidian's own file API. In a vault with Bubble Vault it also reads `.bubble-vault/profile.toml`, looks through the file list for the vault's status view, and can put a Finder link with the vault's folder on your disk in a new snapshot note, as other events in that vault have. It makes no network requests, collects nothing and has no telemetry.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [MIT license](LICENSE)

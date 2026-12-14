@@ -5,7 +5,7 @@
 | Monthly budget: folder | `Finance/Budget` |
 | Assets and debts: folder | `Finance/Balance` |
 | Note layout | Automatic |
-| Event names | `budget`, `balance` |
+| Monthly budget: event name, Assets and debts: event name | `budget`, `balance` |
 | Currency | `EUR` |
 | Budget categories | Income, Benefits, Housing, Utilities, Transport, Health, Children, Subscriptions, Debts, Savings, Living |
 
@@ -28,4 +28,4 @@ Savings = savings
 Groceries and fun = living
 ```
 
-**Note layout** decides what a new snapshot looks like: *Plain notes* makes one note per snapshot, such as `Finance/Budget/2027-02 Second child.md`; *Events* makes a [Bubble Vault](bubble-vault.md) event package; *Automatic* picks events in a vault with a Bubble Vault profile and plain notes elsewhere. Existing snapshots are found by their `finance` property, wherever they live.
+**Note layout** decides what a new snapshot looks like: *Plain notes* makes one note per snapshot, such as `Finance/Budget/2027-02 Second child.md`; *Event packages* makes a [Bubble Vault](bubble-vault.md) event package; *Automatic* picks events in a vault with a Bubble Vault profile and plain notes elsewhere. Existing snapshots are found by their `finance` property, wherever they live.

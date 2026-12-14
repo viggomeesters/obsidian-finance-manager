@@ -1,6 +1,6 @@
 # Snapshot notes
 
-A snapshot is one note. This is a budget snapshot:
+A snapshot is one note. This is a budget snapshot, with five of its lines (the totals in the properties are those of the whole household):
 
 ```markdown
 ---
@@ -61,8 +61,8 @@ When two budget snapshots start in the same month, the actual one counts over th
 
 ## What a write changes
 
-When you change something in the cockpit, the plugin rewrites the rows you changed and the totals in the properties. Rows and cells you did not touch keep their text, including rows without a name (a subtotal of your own) and an amount written as `1.250,00`. Everything outside the table stays as it is.
+When you change something in the cockpit, the plugin rewrites the rows you changed and the totals in the properties. Rows and cells you did not touch keep their text, including rows without a name (a subtotal of your own) and an amount written as `1.250,00`. A column the plugin needs and the note lacks, such as `Key`, is added at the end, and a snapshot note without a table gets one. Editing a snapshot's name, month or date and status changes its title (or its `name` property) and those properties. Everything else in the note stays as it is.
 
 ## What is listed as a problem
 
-A snapshot shows at its top what could not be read: a line without a readable amount (it counts as 0), two lines with the same key, a type that is neither asset nor debt (it counts as an asset), and a `period` or `date` that is no month or date.
+A snapshot shows at its top what could not be read: a note without a table of lines, a line without a readable amount (it counts as 0), two lines with the same key, a type that is neither asset nor debt (it counts as an asset), and a `period` or `date` that is no month or date.

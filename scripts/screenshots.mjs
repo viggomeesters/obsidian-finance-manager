@@ -1,25 +1,31 @@
 // Regenerates the README screenshots from an invented household.
 //
-//   node scripts/screenshots.mjs [--port 9333] [--out docs/images]
+//   node scripts/screenshots.mjs --vault <name of the test vault> [--port 9333] [--out docs/images]
 //
 // Needs an Obsidian that was started with --remote-debugging-port and has
-// Money Snapshots enabled in an EMPTY test vault: see docs/screenshots.md.
-// It talks to Obsidian over the debugging port and needs no packages. It
-// refuses a vault that already has snapshots other than its own.
+// Money Snapshots enabled in an empty test vault: see docs/screenshots.md.
+// It talks to Obsidian over the debugging port and needs no packages (Node
+// 22.18 or later). It only works in the vault you name, and only when that
+// vault holds no notes other than its own demo household.
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const arg = (name, fallback) => {
 	const at = process.argv.indexOf(`--${name}`);
 	return at === -1 ? fallback : process.argv[at + 1];
 };
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const port = arg("port", "9333");
-const out = arg("out", "docs/images");
+const out = resolve(root, arg("out", "docs/images"));
+const vault = arg("vault", "");
+if (!vault || !/^\d+$/.test(port ?? "")) throw new Error("Usage: node scripts/screenshots.mjs --vault <name of the test vault> [--port 9333] [--out docs/images]");
 const FOLDER = "Demo household";
 
 const targets = await (await fetch(`http://localhost:${port}/json`)).json();
-const target = targets.find((t) => t.type === "page" && t.url.startsWith("app://"));
-if (!target) throw new Error(`No Obsidian window on port ${port}.`);
+const windows = targets.filter((t) => t.type === "page" && t.url.startsWith("app://"));
+if (windows.length !== 1) throw new Error(`Expected one Obsidian window on port ${port}, found ${windows.length}. Open only the test vault.`);
+const target = windows[0];
 const socket = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
 	socket.addEventListener("open", resolve);
@@ -27,6 +33,10 @@ await new Promise((resolve, reject) => {
 });
 let nextId = 0;
 const waiting = new Map();
+socket.addEventListener("close", () => {
+	for (const done of waiting.values()) done.reject(new Error("Obsidian closed the connection."));
+	waiting.clear();
+});
 socket.addEventListener("message", (event) => {
 	const message = JSON.parse(event.data);
 	const done = waiting.get(message.id);
@@ -38,7 +48,8 @@ socket.addEventListener("message", (event) => {
 const send = (method, params = {}) =>
 	new Promise((resolve, reject) => {
 		const id = ++nextId;
-		waiting.set(id, { resolve, reject });
+		const timer = setTimeout(() => reject(new Error(`Obsidian did not answer ${method} in time.`)), 60000);
+		waiting.set(id, { resolve: (value) => (clearTimeout(timer), resolve(value)), reject: (error) => (clearTimeout(timer), reject(error)) });
 		socket.send(JSON.stringify({ id, method, params }));
 	});
 /** Runs `fn` inside Obsidian with `args` and returns what it returns. */
@@ -51,12 +62,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // --- The invented household ---
 
-const made = await run(async (folder) => {
+const TOTAL = 8;
+const made = await run(async (folder, vault, total) => {
 	const app = window.app;
+	if (app.vault.getName() !== vault) return { error: `The open vault is "${app.vault.getName()}", not "${vault}".` };
 	const plugin = app.plugins.plugins["money-snapshots"];
 	if (!plugin) return { error: "Money Snapshots is not enabled in this vault." };
+	if (!plugin.ready) return { error: "Money Snapshots is still reading the vault; try again in a moment." };
+	const other = app.vault.getMarkdownFiles().filter((f) => !f.path.startsWith(`${folder}/`));
+	if (other.length) return { error: `This vault has ${other.length} notes of its own; use an empty test vault.` };
 	const all = [...plugin.snapshots("budget"), ...plugin.snapshots("balance")];
-	if (all.some((s) => !s.path.startsWith(`${folder}/`))) return { error: "This vault has snapshots of its own; use an empty test vault." };
+	if (all.length && all.length !== total) return { error: `"${folder}" holds ${all.length} of ${total} snapshots; delete the folder and run again.` };
 	plugin.settings.folders = { budget: folder, balance: folder };
 	plugin.settings.layout = "plain";
 	plugin.settings.currency = "EUR";
@@ -93,7 +109,7 @@ const made = await run(async (folder) => {
 	const create = async (kind, name, at, status, lines) => {
 		const path = await plugin.createSnapshot({ kind, name, at, status, from: null });
 		if (!path) throw new Error(`Could not create ${name}.`);
-		await plugin.editLines(path, () => lines);
+		if (!(await plugin.editLines(path, () => lines))) throw new Error(`Could not fill ${name}.`);
 		count++;
 	};
 	await create("budget", "After the summer", "2026-09", "actual", summer);
@@ -116,23 +132,36 @@ const made = await run(async (folder) => {
 	await create("balance", "After the summer", "2026-09-05", "actual", balance(10100, 16400, 16300, 410000, 297700, 22700, 2300));
 	await create("balance", "December 2026", "2026-12-14", "actual", balance(13650, 18950, 17200, 410000, 296100, 22250, 0));
 	return { made: count };
-}, FOLDER);
-if (made.error) throw new Error(made.error);
+}, FOLDER, vault, TOTAL);
+if (made.error) {
+	socket.close();
+	throw new Error(made.error);
+}
 console.log(made.made ? `Made ${made.made} snapshots in "${FOLDER}".` : `Using the snapshots in "${FOLDER}".`);
 await sleep(3000);
 
 // --- The pictures ---
 
-await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 860, deviceScaleFactor: 2, mobile: false });
-await run(async () => {
-	window.app.workspace.leftSplit.collapse();
-	window.app.workspace.rightSplit.collapse();
-	// Obsidian's own status bar would sit over the corner of the pictures.
-	document.body.classList.add("ms-shots");
-	document.head.createEl("style", { text: ".ms-shots .status-bar { display: none; }" });
-	await window.app.plugins.plugins["money-snapshots"].openCockpit("budget");
-});
-await sleep(1000);
+try {
+	await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 860, deviceScaleFactor: 2, mobile: false });
+	await run(async () => {
+		window.app.workspace.leftSplit.collapse();
+		window.app.workspace.rightSplit.collapse();
+		// Obsidian's own status bar would sit over the corner of the pictures.
+		document.body.classList.add("is-taking-shots");
+		if (!document.getElementById("money-snapshots-shots")) document.head.createEl("style", { text: ".is-taking-shots .status-bar { display: none; }", attr: { id: "money-snapshots-shots" } });
+		await window.app.plugins.plugins["money-snapshots"].openCockpit("budget");
+	});
+	await sleep(1000);
+	await pictures();
+} finally {
+	await run(() => {
+		document.body.classList.remove("is-taking-shots");
+		document.getElementById("money-snapshots-shots")?.remove();
+	}).catch(() => undefined);
+	await send("Emulation.clearDeviceMetricsOverride").catch(() => undefined);
+	socket.close();
+}
 
 async function show(kind, screen, selected = {}) {
 	await run(
@@ -149,22 +178,26 @@ async function show(kind, screen, selected = {}) {
 }
 
 async function shoot(name) {
+	// The pointer rests in a corner, so no row or bar is drawn as hovered.
+	await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
 	await sleep(300);
 	const clip = await run(() => {
 		const box = document.querySelector(".fm-cockpit").getBoundingClientRect();
 		return { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
 	});
 	const { data } = await send("Page.captureScreenshot", { format: "png", clip });
-	writeFileSync(join(out, `${name}.png`), Buffer.from(data, "base64"));
+	writeFileSync(resolve(out, `${name}.png`), Buffer.from(data, "base64"));
 	console.log(`${name}.png`);
 }
 
+async function pictures() {
 await show("budget", "dashboard");
 await shoot("budget-dashboard");
 
+// Open the Children category, unless an earlier run in this session left it open.
 await run(() => {
 	const row = [...document.querySelectorAll(".fm-row-group")].find((el) => el.textContent.includes("Children"));
-	row.click();
+	if (row.querySelector(".fm-toggle").getAttribute("aria-expanded") !== "true") row.click();
 });
 await sleep(300);
 await run(() => {
@@ -175,11 +208,10 @@ await run(() => {
 await shoot("side-by-side");
 
 const second = await run((folder) => window.app.plugins.plugins["money-snapshots"].snapshots("budget").find((s) => s.name === "Second child" && s.path.startsWith(folder))?.path, FOLDER);
+if (!second) throw new Error('The snapshot "Second child" is missing.');
 await show("budget", "snapshots", { budget: second });
 await shoot("budget-snapshot");
 
 await show("balance", "dashboard");
 await shoot("balance-dashboard");
-
-await send("Emulation.clearDeviceMetricsOverride");
-socket.close();
+}

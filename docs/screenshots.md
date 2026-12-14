@@ -21,21 +21,21 @@ mkdir -p ~/money-snapshots-demo/.obsidian/plugins/money-snapshots
 cp main.js manifest.json styles.css ~/money-snapshots-demo/.obsidian/plugins/money-snapshots/
 ```
 
-Start Obsidian with a debugging port, open `~/money-snapshots-demo` as a vault, and enable Money Snapshots under Settings → Community plugins.
+Quit Obsidian (a running one ignores the flag), then start it with a debugging port, open `~/money-snapshots-demo` as the only vault and enable Money Snapshots under Settings → Community plugins. Use the default dark theme.
 
 ```bash
 obsidian --remote-debugging-port=9333
 ```
 
-Use a dark theme, the default one.
+While it runs, any program on your computer can drive this Obsidian through that port. Open no other vault in it, and quit it when you are done.
 
 ## 2. The screenshots
 
 ```bash
-node scripts/screenshots.mjs
+node scripts/screenshots.mjs --vault money-snapshots-demo
 ```
 
-The script makes the household in the folder `Demo household` (four budget snapshots, four for assets and debts), sets the window to 1180 × 860 at double density and writes the four pictures to `docs/images/`. It needs no packages. It refuses a vault that has snapshots of its own, and on a second run it uses the household that is there. The chart runs to the current month, so a later run shows more months.
+The script makes the household in the folder `Demo household` (four budget snapshots, four for assets and debts), sets the window to 1180 × 860 at double density and writes the four pictures to `docs/images/`. It needs Node 22.18 or later and no packages. It works only in the vault you name, refuses a vault with notes of its own, and on a second run uses the household that is there. It sets the plugin's folders, note layout and currency in that test vault. The *This month* block follows today's date, so a run in a later month shows other figures there.
 
 ## 3. The hero
 
@@ -43,4 +43,4 @@ The script makes the household in the folder `Demo household` (four budget snaps
 node scripts/hero.mjs
 ```
 
-This renders `docs/images/hero.html` (1280 × 640, with the budget dashboard in it) with Chrome or Chromium; set `CHROME` to its path when it is not on `PATH`. Change the words in the HTML file, never in the picture. Upload `assets/social-preview.png` by hand under the repository's Settings → General → Social preview.
+This renders `docs/images/hero.html` (1280 × 640 at double density, with the budget dashboard in it) with Chrome or Chromium; set `CHROME` to its path when it is not on `PATH`. It uses the system's own font, so the letters differ a little per computer. Change the words in the HTML file, never in the picture. Upload `assets/social-preview.png` by hand under the repository's Settings → General → Social preview.

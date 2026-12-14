@@ -1,6 +1,6 @@
 # Security policy
 
-Money Snapshots reads and writes notes in your vault and makes no network requests. Bugs that could write outside the folders you chose, change a note beyond its table of lines and its totals, or send anything out of the vault are treated as security issues.
+Money Snapshots reads and writes notes in your vault and makes no network requests. Bugs that could change a note that is not a snapshot, change more of a snapshot note than its table of lines, its totals and the name, date and status you edit, or send anything out of the vault are treated as security issues.
 
 ## Reporting
 
