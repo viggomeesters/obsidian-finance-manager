@@ -144,6 +144,8 @@ export default class FinanceManager extends Plugin {
 		return toSnapshot(file.path, { ...fm }, content ?? (await this.app.vault.cachedRead(file)));
 	}
 
+	private missed = false;
+
 	private build(): Promise<void> {
 		this.building ??= (async () => {
 			await this.loadStyle();
@@ -160,6 +162,11 @@ export default class FinanceManager extends Plugin {
 			this.index = index;
 			this.building = null;
 			this.notify();
+			// A note that changed while the notes were read is read again.
+			if (this.missed) {
+				this.missed = false;
+				void this.build();
+			}
 		})();
 		return this.building;
 	}
@@ -196,6 +203,7 @@ export default class FinanceManager extends Plugin {
 	private watch(): void {
 		this.registerEvent(
 			this.app.metadataCache.on("changed", (file, data) => {
+				if (this.building) this.missed = true;
 				if (!this.index) return;
 				const had = this.index.has(file.path);
 				if (!had && !this.isSnapshot(file)) return;
@@ -281,7 +289,7 @@ export default class FinanceManager extends Plugin {
 				});
 				const old = this.index?.get(path);
 				if (this.index && old) {
-					const parsed = parseLines(content);
+					const parsed = parseLines(content, kind);
 					this.index.set(path, { ...old, lines: parsed.lines, problems: old.problems.filter((p) => p.startsWith("The property")).concat(parsed.problems) });
 					this.notify();
 				}

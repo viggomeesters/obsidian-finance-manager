@@ -217,7 +217,10 @@ export class LineModal extends Modal {
 		);
 	}
 
+	private saving = false;
+
 	private async submit(): Promise<void> {
+		if (this.saving) return;
 		if (!this.label) {
 			new Notice("Give it a name.");
 			return;
@@ -229,11 +232,13 @@ export class LineModal extends Modal {
 		}
 		const key = this.line?.key ?? null;
 		const values = { label: this.label, category: this.category, type: this.type, owner: this.owner, cents, note: this.note };
+		this.saving = true;
 		const saved = await this.plugin.editLines(this.snapshot.path, (lines) => {
 			if (key === null) return [...lines, { ...values, key: newKey(this.label, lines), cells: [] }];
 			if (!lines.some((l) => l.key === key)) throw new Error(`"${this.label}" is no longer in the note.`);
 			return lines.map((l) => (l.key === key ? { ...l, ...values } : l));
 		});
+		this.saving = false;
 		if (saved) this.close();
 	}
 

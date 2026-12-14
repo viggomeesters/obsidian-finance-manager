@@ -26,6 +26,8 @@ export interface Line {
 	note: string;
 	/** The row as it stood in the note; columns the plugin does not know are written back from here. */
 	cells: string[];
+	/** The row's own text in the note; a line nobody changed is written back as this. */
+	source?: string;
 }
 
 export interface Snapshot {
@@ -84,15 +86,19 @@ export function nextMonth(month: string): string {
  * `-20`, `1 250`. Null when it is no amount.
  */
 export function parseAmount(raw: string): number | null {
-	let text = raw.replace(/[\s']/g, "").replace(/\u2212/g, "-");
+	let text = raw.replace(/[\s'\u2019]/g, "").replace(/\u2212/g, "-");
 	let negative = false;
 	if (/^\(.*\)$/.test(text)) {
 		negative = true;
 		text = text.slice(1, -1);
 	}
-	text = text.replace(/[^\d.,+-]/g, "");
-	if (text.startsWith("-") || text.endsWith("-")) negative = !negative;
-	text = text.replace(/[+-]/g, "");
+	// A sign, a currency (`€`, `kr.`, `EUR`) before or after, and digits with separators: nothing else is an amount.
+	const m = /^([+-]?)(?:[\p{L}\p{Sc}]+\.?)*([+-]?)([\d.,]+?)(-?)(?:[\p{L}\p{Sc}]+\.?)*$/u.exec(text);
+	if (!m) return null;
+	const signs = [m[1], m[2], m[4]].filter(Boolean);
+	if (signs.length > 1) return null;
+	if (signs[0] === "-") negative = true;
+	text = m[3];
 	if (!/\d/.test(text)) return null;
 	const lastDot = text.lastIndexOf(".");
 	const lastComma = text.lastIndexOf(",");
@@ -214,7 +220,6 @@ const HEADER_FIELD: Record<string, Field> = {
 	rubriek: "category",
 	groep: "category",
 	type: "type",
-	kind: "type",
 	soort: "type",
 	owner: "owner",
 	eigenaar: "owner",
@@ -227,7 +232,6 @@ const HEADER_FIELD: Record<string, Field> = {
 	notitie: "note",
 	toelichting: "note",
 	key: "key",
-	id: "key",
 };
 
 const COLUMNS: Record<Kind, { field: Field; header: string }[]> = {
@@ -277,8 +281,8 @@ const isDivider = (cells: string[]) => cells.length > 0 && cells.every((c) => /^
 
 function parseType(text: string): PositionType | null {
 	const t = text.trim().toLowerCase();
-	if (["asset", "assets", "bezit", "bezitting"].includes(t)) return "asset";
-	if (["debt", "debts", "liability", "schuld"].includes(t)) return "debt";
+	if (["asset", "assets", "bezit", "bezitting", "bezittingen", "activa"].includes(t)) return "asset";
+	if (["debt", "debts", "liability", "liabilities", "loan", "mortgage", "schuld", "schulden", "lening", "hypotheek", "passiva"].includes(t)) return "debt";
 	return null;
 }
 
@@ -287,14 +291,22 @@ interface FoundTable {
 	start: number;
 	end: number;
 	headers: string[];
+	divider: string[];
 	fields: (Field | null)[];
 	rows: string[][];
 }
 
-/** The first table with an amount column, outside code fences. */
+/** The number of lines the properties take at the top of a note. */
+function frontmatterLines(lines: string[]): number {
+	if (lines[0]?.replace(/^\uFEFF/, "").trimEnd() !== "---") return 0;
+	for (let i = 1; i < lines.length; i++) if (lines[i].trimEnd() === "---") return i + 1;
+	return 0;
+}
+
+/** The first table with an amount column, under the properties and outside code fences. */
 function findTable(lines: string[]): FoundTable | null {
 	let fence: string | null = null;
-	for (let i = 0; i < lines.length - 1; i++) {
+	for (let i = frontmatterLines(lines); i < lines.length - 1; i++) {
 		const mark = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
 		if (mark) {
 			if (fence === null) fence = mark[1][0];
@@ -316,7 +328,7 @@ function findTable(lines: string[]): FoundTable | null {
 			if (!cells) break;
 			rows.push(cells);
 		}
-		return { start: i, end, headers, fields, rows };
+		return { start: i, end, headers, divider, fields, rows };
 	}
 	return null;
 }
@@ -328,22 +340,34 @@ export interface ParsedTable {
 	found: boolean;
 }
 
-/** The lines in a note's text. A row without a label is skipped; one without a readable amount is a problem. */
-export function parseLines(content: string): ParsedTable {
-	const table = findTable(content.split(/\r?\n/));
-	if (!table) return { lines: [], problems: [], found: false };
+interface ReadTable extends ParsedTable {
+	table: FoundTable | null;
+	/** Per row of the table: its line, or null for a row without a label. */
+	entries: (Line | null)[];
+}
+
+function readTable(text: string[], kind?: Kind): ReadTable {
+	const table = findTable(text);
+	if (!table) return { lines: [], problems: [], found: false, table: null, entries: [] };
 	const lines: Line[] = [];
+	const entries: (Line | null)[] = [];
 	const problems: string[] = [];
 	const used = new Set<string>();
 	const cell = (row: string[], field: Field) => {
 		const at = table.fields.indexOf(field);
 		return at === -1 ? "" : (row[at] ?? "");
 	};
-	for (const row of table.rows) {
+	for (const [index, row] of table.rows.entries()) {
 		const label = cell(row, "label");
-		if (!label) continue;
+		if (!label) {
+			entries.push(null);
+			continue;
+		}
 		const cents = parseAmount(cell(row, "amount"));
 		if (cents === null) problems.push(`"${label}" has no readable amount and counts as 0.`);
+		const typeText = cell(row, "type");
+		const type = parseType(typeText);
+		if (kind === "balance" && typeText && !type) problems.push(`"${label}" has the type "${typeText}", which is neither asset nor debt; it counts as an asset.`);
 		let key = slug(cell(row, "key")) || slug(label) || "line";
 		if (used.has(key)) {
 			let n = 2;
@@ -352,18 +376,31 @@ export function parseLines(content: string): ParsedTable {
 			key = `${key}-${n}`;
 		}
 		used.add(key);
-		lines.push({
+		const line: Line = {
 			key,
 			label,
 			category: cell(row, "category"),
-			type: parseType(cell(row, "type")) ?? "asset",
+			type: type ?? "asset",
 			owner: cell(row, "owner"),
 			cents: cents ?? 0,
 			note: cell(row, "note"),
 			cells: row,
-		});
+			source: text[table.start + 2 + index],
+		};
+		lines.push(line);
+		entries.push(line);
 	}
-	return { lines, problems, found: true };
+	return { lines, problems, found: true, table, entries };
+}
+
+/**
+ * The lines in a note's text. A row without a label is no line (and stays in
+ * the note as it is); one without a readable amount is a problem. With
+ * `kind` a balance also reports a type it does not know.
+ */
+export function parseLines(content: string, kind?: Kind): ParsedTable {
+	const { lines, problems, found } = readTable(content.split(/\r?\n/), kind);
+	return { lines, problems, found };
 }
 
 const escapeCell = (text: string) => cleanCell(text).replace(/\|/g, "\\|");
@@ -387,25 +424,58 @@ function fieldText(line: Line, field: Field): string {
 	}
 }
 
+/** What a cell of the note reads as, in the form `fieldText` gives. */
+function cellValue(cell: string, field: Field): string {
+	switch (field) {
+		case "type":
+			return parseType(cell) ?? "asset";
+		case "amount":
+			return storeAmount(parseAmount(cell) ?? 0);
+		case "key":
+			return slug(cell);
+		default:
+			return cell;
+	}
+}
+
+/**
+ * The row of a line. A cell whose value did not change keeps the text the
+ * note had (`1.250,00`, `tbd`, a type the plugin does not know), and a row
+ * with no changed cell is the note's own text.
+ */
+function renderRow(fields: (Field | null)[], line: Line, columns: number): string {
+	const cells = fields.map((field, index) => {
+		const old = line.cells[index];
+		if (!field) return cleanCell(old ?? "");
+		const value = cleanCell(fieldText(line, field));
+		return old !== undefined && old !== "" && cellValue(old, field) === value ? old : value;
+	});
+	// Cells past the last header are kept where no new column takes their place.
+	if (fields.length === columns) cells.push(...line.cells.slice(columns));
+	if (line.source !== undefined && cells.length === line.cells.length && cells.every((c, i) => c === line.cells[i])) return line.source;
+	return `| ${cells.map(escapeCell).join(" | ")} |`;
+}
+
 function renderTable(headers: string[], fields: (Field | null)[], lines: Line[]): string[] {
 	const out = [`| ${headers.map(escapeCell).join(" | ")} |`, `| ${fields.map((f) => (f === "amount" ? "---:" : "---")).join(" | ")} |`];
-	for (const line of lines) {
-		const cells = fields.map((field, index) => escapeCell(field ? fieldText(line, field) : (line.cells[index] ?? "")));
-		out.push(`| ${cells.join(" | ")} |`);
-	}
+	for (const line of lines) out.push(renderRow(fields, { ...line, cells: [], source: undefined }, -1));
 	return out;
 }
 
 /**
  * The note with its table replaced by `lines`; everything else stays byte for
- * byte. Columns the note has and the plugin does not know are kept; columns
- * the plugin needs are added at the end. A note without a table gets one
- * before `beforeHeading` (the Activity section has to stay last) or at the end.
+ * byte, and so do the rows nobody changed. Columns the note has and the plugin
+ * does not know are kept, as are rows without a label; columns the plugin
+ * needs are added at the end. A note without a table gets one before
+ * `beforeHeading` (the Activity section has to stay last) or at the end.
  */
 export function writeLines(content: string, kind: Kind, lines: Line[], beforeHeading = "Activity"): string {
+	// Lines and their endings apart, so a note with mixed endings keeps them.
+	const parts = content.split(/(\r?\n)/);
+	const text = parts.filter((_, i) => i % 2 === 0);
 	const eol = content.includes("\r\n") ? "\r\n" : "\n";
-	const text = content.split(/\r?\n/);
-	const table = findTable(text);
+	const read = readTable(text);
+	const table = read.table;
 	if (table) {
 		const headers = [...table.headers];
 		const fields = [...table.fields];
@@ -414,9 +484,31 @@ export function writeLines(content: string, kind: Kind, lines: Line[], beforeHea
 				headers.push(column.header);
 				fields.push(column.field);
 			}
-		// Cells of unknown columns sit at their old place; a new column starts empty.
-		const rendered = renderTable(headers, fields, lines);
-		return [...text.slice(0, table.start), ...rendered, ...text.slice(table.end)].join(eol);
+		const added = fields.length > table.fields.length;
+		const out: string[] = [];
+		if (added) {
+			out.push(`| ${headers.map(escapeCell).join(" | ")} |`);
+			out.push(`| ${fields.map((f, i) => table.divider[i] ?? (f === "amount" ? "---:" : "---")).join(" | ")} |`);
+		} else out.push(text[table.start], text[table.start + 1]);
+		// A row without a label stays behind the line it stood behind.
+		const loose = new Map<string, string[]>();
+		let anchor = "";
+		for (const [index, entry] of read.entries.entries()) {
+			if (entry) anchor = entry.key;
+			else loose.set(anchor, [...(loose.get(anchor) ?? []), text[table.start + 2 + index]]);
+		}
+		const take = (key: string) => {
+			out.push(...(loose.get(key) ?? []));
+			loose.delete(key);
+		};
+		take("");
+		for (const line of lines) {
+			out.push(renderRow(fields, line, table.fields.length));
+			take(line.key);
+		}
+		for (const key of [...loose.keys()]) take(key);
+		const own = parts[2 * table.start + 1] ?? eol;
+		return parts.slice(0, 2 * table.start).join("") + out.join(own) + parts.slice(2 * table.end - 1).join("");
 	}
 	const rendered = renderTable(
 		COLUMNS[kind].map((c) => c.header),
@@ -458,7 +550,7 @@ function text(value: unknown): string {
 	return "";
 }
 
-const FRONTMATTER = /^---\r?\n(?:[\s\S]*?\r?\n)??---(?:\r?\n|$)/;
+const FRONTMATTER = /^\uFEFF?---\r?\n(?:[\s\S]*?\r?\n)??---(?:\r?\n|$)/;
 
 /** The first `# ` heading under the properties, outside code; empty when there is none. */
 export function titleOf(content: string): string {
@@ -475,21 +567,30 @@ export function titleOf(content: string): string {
 	return "";
 }
 
-/** The note with its first `# ` heading set to `title`; null when it has none. */
+/** The note with its first `# ` heading (outside code) set to `title`; null when it has none. */
 export function withTitle(content: string, title: string): string | null {
-	const old = titleOf(content);
-	if (!old) return null;
 	const head = FRONTMATTER.exec(content)?.[0] ?? "";
-	const body = content.slice(head.length);
-	const at = body.search(/^# \S.*$/m);
-	if (at === -1) return null;
-	return head + body.slice(0, at) + body.slice(at).replace(/^# .*$/m, () => `# ${cleanCell(title)}`);
+	const parts = content.slice(head.length).split(/(\r?\n)/);
+	let fence: string | null = null;
+	for (let i = 0; i < parts.length; i += 2) {
+		const mark = /^\s*(`{3,}|~{3,})/.exec(parts[i]);
+		if (mark) {
+			if (fence === null) fence = mark[1][0];
+			else if (fence === mark[1][0]) fence = null;
+			continue;
+		}
+		if (fence === null && /^# \S/.test(parts[i])) {
+			parts[i] = `# ${cleanCell(title)}`;
+			return head + parts.join("");
+		}
+	}
+	return null;
 }
 
 /** The `finance` property as the note's text has it, for a note the metadata cache has not read yet. */
 export function kindInText(content: string): Kind | null {
 	const head = FRONTMATTER.exec(content)?.[0] ?? "";
-	return parseKind(/^finance:\s*["']?([A-Za-z]+)["']?\s*$/m.exec(head)?.[1]);
+	return parseKind(/^finance:\s*["']?([A-Za-z]+)["']?\s*(?:#.*)?$/m.exec(head)?.[1]);
 }
 
 /**
@@ -500,7 +601,7 @@ export function kindInText(content: string): Kind | null {
 export function toSnapshot(path: string, fm: Frontmatter, content: string): Snapshot | null {
 	const kind = parseKind(fm.finance);
 	if (!kind) return null;
-	const parsed = parseLines(content);
+	const parsed = parseLines(content, kind);
 	const problems = [...parsed.problems];
 	if (!parsed.found) problems.push("This note has no table of lines yet.");
 	const base = path.split("/").pop()?.replace(/\.md$/i, "") ?? path;
@@ -718,7 +819,7 @@ export function newTable(kind: Kind, lines: Line[]): string {
 	return renderTable(
 		COLUMNS[kind].map((c) => c.header),
 		COLUMNS[kind].map((c) => c.field),
-		lines.map((l) => ({ ...l, cells: [] })),
+		lines.map((l) => ({ ...l, cells: [], source: undefined })),
 	).join("\n");
 }
 

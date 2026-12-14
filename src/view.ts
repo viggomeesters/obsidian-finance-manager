@@ -14,6 +14,7 @@ import {
 	effectiveBudget,
 	KIND_INFO,
 	parseAmount,
+	storeAmount,
 	parseKind,
 	previousOf,
 	roleOf,
@@ -85,13 +86,18 @@ export class Cockpit {
 		this.set({ kind: snapshot.kind, screen: "snapshots", selected: { ...this.state.selected, [snapshot.kind]: snapshot.path } });
 	}
 
+	/** True while the old screen is removed: a field that loses focus then is not saved. */
+	private drawing = false;
+
 	render(): void {
 		const root = this.root;
 		// An amount being typed survives a redraw: its field, text and cursor come back.
 		const active = root.querySelector<HTMLInputElement>("input[data-focus]:focus");
 		const typing = active ? { id: active.dataset.focus, value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
 		const scroll = root.scrollTop;
+		this.drawing = true;
 		root.empty();
+		this.drawing = false;
 		root.addClass("fm-cockpit");
 		this.header(root);
 		const body = root.createDiv({ cls: "fm-body" });
@@ -389,7 +395,9 @@ export class Cockpit {
 			total("Fixed costs", totals.map((t) => t.expenses), "down");
 			total("Savings", totals.map((t) => t.savings), "up");
 			total("Free for living", totals.map((t) => t.free), "up");
-			for (const category of categoryOrder(rows.map((r) => r.category), rules)) {
+			const categories = categoryOrder(rows.map((r) => r.category), rules);
+			if (rows.some((r) => !r.category)) categories.push("");
+			for (const category of categories) {
 				const role = roleOf(category, rules);
 				const mine = rows.filter((r) => r.category.toLowerCase() === category.toLowerCase());
 				group(`budget:${category.toLowerCase()}`, category || "No category", mine, role === "expense" ? "down" : role === "living" ? null : "up", role === "income" || role === "living" ? undefined : this.categoryColour(category));
@@ -562,7 +570,12 @@ export class Cockpit {
 		const shown = this.plugin.money(line.cents);
 		input.value = shown;
 		input.dataset.focus = `${snapshot.path}|${line.key}`;
-		input.addEventListener("focus", () => input.select());
+		// The field shows the amount as money and is edited as a plain number, which reads the same in every language.
+		const plain = storeAmount(line.cents);
+		input.addEventListener("focus", () => {
+			if (input.value === shown) input.value = plain;
+			input.select();
+		});
 		input.addEventListener("keydown", (event) => {
 			// Enter saves and moves to the next amount, as in a spreadsheet.
 			if (event.key === "Enter") {
@@ -577,17 +590,19 @@ export class Cockpit {
 				input.blur();
 			}
 		});
-		input.addEventListener("change", () => {
-			const cents = parseAmount(input.value);
+		// Saved when the field is left, by what it holds: a redraw while typing loses nothing.
+		input.addEventListener("blur", () => {
+			if (this.drawing || !input.isConnected) return;
+			const typed = input.value;
+			input.value = shown;
+			if (typed === shown || typed === plain) return;
+			const cents = parseAmount(typed);
 			if (cents === null) {
 				new Notice("That amount is not a number.");
-				input.value = shown;
 				return;
 			}
-			if (cents === line.cents) {
-				input.value = shown;
-				return;
-			}
+			if (cents === line.cents) return;
+			input.value = this.plugin.money(cents);
 			void this.plugin.editLines(snapshot.path, (lines) => lines.map((l) => (l.key === line.key ? { ...l, cents } : l)));
 		});
 		const more = row.createEl("button", { cls: "fm-icon-button", attr: { type: "button", "aria-label": `More for ${line.label}` } });

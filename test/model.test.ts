@@ -131,7 +131,7 @@ test("writeLines keeps unknown columns and adds missing ones", () => {
 	const out = writeLines(note, "budget", [...lines, { ...line("gym", 2500), label: "Gym", category: "Subscriptions" }]);
 	assert.equal(
 		out,
-		"| Line | Paid from | Amount | Category | Note | Key |\n| --- | --- | ---: | --- | --- | --- |\n| Rent | joint account | 1250.00 |  |  | rent |\n| Gym |  | 25.00 | Subscriptions |  | gym |\n\nText after.\n",
+		"| Line | Paid from | Amount | Category | Note | Key |\n| --- | --- | --- | --- | --- | --- |\n| Rent | joint account | 1250 |  |  | rent |\n| Gym |  | 25.00 | Subscriptions |  | gym |\n\nText after.\n",
 	);
 });
 
@@ -235,4 +235,45 @@ test("the name of a snapshot is its title unless it has a name property", async 
 	assert.equal(kindInText(BUDGET), "budget");
 	assert.equal(kindInText('---\nfinance: "balance"\n---\n'), "balance");
 	assert.equal(kindInText("finance: budget\n"), null);
+});
+
+test("parseAmount takes a currency and refuses what is no amount", () => {
+	assert.equal(parseAmount("1.250,00 kr."), 125000);
+	assert.equal(parseAmount("kr. 100"), 10000);
+	assert.equal(parseAmount("Rs. 500"), 50000);
+	assert.equal(parseAmount("EUR 12,50"), 1250);
+	assert.equal(parseAmount("−€ 20"), -2000);
+	assert.equal(parseAmount("(5)"), -500);
+	for (const bad of ["5-3", "2026-12-31", "3x40", "1e3", "tbd", "--5", ""]) assert.equal(parseAmount(bad), null, bad);
+});
+
+test("writeLines keeps rows and cells it does not change", () => {
+	const note = "# T\n\n|Line|Type|Amount|ID|Key|\n|:--|:-:|--:|--|--|\n| Rent | fixed | 1.250,00 | NL12 INGB | rent |\n|  | subtotal | 500 |\n| Gym | flex | tbd | X 1 | gym | extra |\n| Car | flex | 10 |  | car |\n\nAfter\n";
+	const { lines } = parseLines(note);
+	assert.equal(lines.length, 3);
+	assert.equal(writeLines(note, "budget", lines), note.replace("|Line|Type|Amount|ID|Key|\n|:--|:-:|--:|--|--|", "| Line | Type | Amount | ID | Key | Category | Note |\n| :-- | :-: | --: | -- | -- | --- | --- |").replace("| NL12 INGB | rent |\n", "| NL12 INGB | rent |  |  |\n").replace("| X 1 | gym | extra |", "| X 1 | gym |  |  |").replace("|  | car |", "|  | car |  |  |"));
+	const full = "| Line | Category | Amount | Note | Key |\n|:--|--|--:|--|--|\n|Rent|Housing|1.250,00||rent|\n| | subtotal | 500 |\n| Gym | Fun | tbd |  | gym | extra |\n| Car | Fun | 10 |  | car |\n";
+	const read = parseLines(full).lines;
+	assert.equal(writeLines(full, "budget", read), full);
+	const edited = writeLines(full, "budget", read.map((l) => (l.key === "car" ? { ...l, cents: 2000 } : l)));
+	assert.equal(edited, full.replace("| Car | Fun | 10 |", "| Car | Fun | 20.00 |"));
+	const removed = writeLines(full, "budget", read.filter((l) => l.key !== "rent"));
+	assert.ok(removed.includes("| | subtotal | 500 |") && removed.includes("| tbd |") && !removed.includes("Rent"));
+});
+
+test("a balance reports an unknown type and reads common words for a debt", () => {
+	const note = "| Position | Type | Amount |\n| --- | --- | --- |\n| Loan | liabilities | 100 |\n| Odd | weird | 5 |\n";
+	const { lines, problems } = parseLines(note, "balance");
+	assert.equal(lines[0].type, "debt");
+	assert.equal(problems.length, 1);
+	assert.match(problems[0], /weird/);
+	assert.ok(writeLines(note, "balance", lines).includes("| Odd | weird | 5 |"));
+});
+
+test("tables in the properties are skipped and a title in code is left alone", async () => {
+	const { withTitle, kindInText } = await import("../src/model.ts");
+	const note = "---\nfinance: budget # mine\ntext: |\n  | Line | Amount |\n  | --- | --- |\n  | A | 1 |\n---\n```\n# not this\n```\n# Old\n\n| Line | Amount |\n| --- | --- |\n| B | 2 |\n";
+	assert.deepEqual(parseLines(note).lines.map((l) => l.label), ["B"]);
+	assert.equal(withTitle(note, "New"), note.replace("# Old", "# New"));
+	assert.equal(kindInText(note), "budget");
 });

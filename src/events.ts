@@ -107,7 +107,9 @@ export function plainPath(folder: string, at: string, name: string): string {
 
 /** A `file://` URL for a folder inside the vault, encoded as Bubble Vault's `finder_url` does. */
 export function finderUrl(base: string, folder: string): string {
-	const full = `${base.replace(/\/+$/, "")}/${folder}`;
+	// A Windows path (`C:\\Users\\…`) becomes `/C:/Users/…`.
+	const root = base.replace(/\\/g, "/").replace(/\/+$/, "");
+	const full = `${/^[A-Za-z]:/.test(root) ? "/" : ""}${root}/${folder}`;
 	const codes: Record<string, string> = { " ": "%20", "%": "%25", "#": "%23", "?": "%3F", "(": "%28", ")": "%29" };
 	return `file://${[...full].map((c) => codes[c] ?? c).join("")}`;
 }
@@ -127,6 +129,8 @@ export function backTarget(folder: string): string {
 export function eventHeader(style: VaultStyle, title: string, folder: string, pkg: string, base: string | null, status: string): string {
 	const back = backTarget(folder);
 	const owner = back.split("/").pop() ?? back;
+	// At the top of the vault there is no folder note to go back to or to own the event.
+	if (!back) return `# ${title}\n`;
 	let out = `# ${title}\n\n> [!navigation|shortcuts]\n> - [[${back}|${style.back}]]\n`;
 	if (style.finder && base !== null) out += `> - [Finder](${finderUrl(base, pkg)})\n`;
 	out += `\n> [!event-owner]\n> **[[${owner}]]**\n`;
@@ -150,6 +154,7 @@ export function applyEventProperties(fm: Frontmatter, style: VaultStyle, categor
 /** Marks the snapshot as processed into the dossier that `folder` belongs to: the dashboard already shows it. */
 export function markProcessed(fm: Frontmatter, folder: string, today: string): void {
 	const owner = backTarget(folder).split("/").pop() ?? "";
+	if (!owner) return;
 	fm.wiki_status = "processed";
 	fm.wiki_processed_on = today;
 	fm.wiki_target = `[[${owner}]]`;
