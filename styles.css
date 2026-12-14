@@ -1,4 +1,4 @@
-/* Finance Manager. Everything is scoped to .fm-*; colours come from the theme. */
+/* Money Snapshots. Everything is scoped to .fm-*; colours come from the theme. */
 
 .fm-cockpit {
 	--fm-gap: var(--size-4-4);

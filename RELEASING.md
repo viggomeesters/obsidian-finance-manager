@@ -8,19 +8,20 @@ The maintainer, or an agent the maintainer has asked to release.
 
 ## Steps
 
-1. Set the same version in `manifest.json` and `package.json`, add it to `versions.json` with its `minAppVersion`, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version and date.
-2. Run `./scripts/check.sh` and merge the change through a pull request with a green `ci/local` status (see `CONTRIBUTING.md`).
-3. Release:
+1. Update the status lines that say there is no release yet: the line under the hero and *Get started* and *Status and privacy* in `README.md`, and *Supported versions* in `SECURITY.md`.
+2. Set the same version in `manifest.json` and `package.json`, add it to `versions.json` with its `minAppVersion`, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version and date.
+3. Run `./scripts/check.sh` and merge the change through a pull request with a green `ci/local` status (see `CONTRIBUTING.md`).
+4. Release:
 
 ```bash
 ./scripts/release-local.sh 0.1.0 --dry-run   # everything except tagging and publishing
 ./scripts/release-local.sh 0.1.0
 ```
 
-It clones `origin/main` into `~/.cache/obsidian-finance-manager/release/`, checks that `manifest.json` has that version and `CHANGELOG.md` a section for it, runs `scripts/check.sh`, writes `SHA256SUMS.txt`, tags and pushes the tag (exactly the manifest version, without a `v`), creates the release with `main.js`, `manifest.json` and `styles.css`, and reads it back with `scripts/check.sh --release`. Nothing from your working tree is published.
+It clones `origin/main` into `~/.cache/obsidian-money-snapshots/release/`, checks that `manifest.json` has that version and `CHANGELOG.md` a section for it, runs `scripts/check.sh`, writes `SHA256SUMS.txt`, tags and pushes the tag (exactly the manifest version, without a `v`), creates the release with `main.js`, `manifest.json` and `styles.css`, and reads it back with `scripts/check.sh --release`. Nothing from your working tree is published.
 
 Once a release exists it stays as it is; a fix gets a new version.
 
 ## Community plugins
 
-The first release is submitted once at [community.obsidian.md](https://community.obsidian.md) by the maintainer, after `./scripts/check.sh --release` is green and the id `finance-manager` is still free.
+The first release is submitted once at [community.obsidian.md](https://community.obsidian.md) by the maintainer, after `./scripts/check.sh --release` is green and the id `money-snapshots` is still free.

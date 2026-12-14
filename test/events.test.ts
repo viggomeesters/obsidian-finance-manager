@@ -29,7 +29,7 @@ test("event properties are added, never overwritten", () => {
 	assert.equal(fm.type, "event");
 	assert.equal(fm.category, "finance-budget");
 	assert.equal(fm.event_date, "2026-12-14");
-	assert.equal(fm.source, "Finance Manager");
+	assert.equal(fm.source, "Money Snapshots");
 	assert.deepEqual(fm.cssclasses, ["mine", ...DEFAULT_STYLE.eventCssclasses]);
 	markProcessed(fm, "dossiers/money", "2026-12-14");
 	assert.equal(fm.wiki_target, "[[money]]");

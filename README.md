@@ -1,131 +1,65 @@
-# Finance Manager
+# Money Snapshots
 
-A finance cockpit for Obsidian. Two things come back in every household: what the month costs, and what you own and owe. Finance Manager keeps both as named snapshots in plain Markdown notes and shows how they change.
+![Money Snapshots: your money, one moment at a time. See what your month costs, what you own and owe, and how both change. Next to it the budget dashboard with key figures and a chart per month.](docs/images/hero.png)
 
-![The budget dashboard in a dark theme: key figures for this month and a chart of fixed costs per month by category, with projected months drawn lighter](docs/images/budget-dashboard.png)
+**[Get started](#get-started)** · a plugin for [Obsidian](https://obsidian.md) · early version, installed by hand for now
 
-> Version 0.1.0, not released yet. Tested on desktop (Linux). All figures in the screenshots are invented.
+## See it
 
-## What it does
+![Snapshots side by side with the Children category opened, with the change from one snapshot to the next under each amount](docs/images/side-by-side.png)
 
-- **Two tabs.** *Monthly budget* for income, fixed costs, savings and what is left for living. *Assets and debts* for savings, investments, your home, a mortgage, a loan.
-- **Snapshots, not bookkeeping.** A snapshot is the whole picture at one moment. You make one when something changes: a new job, a move, a child. There are no transactions and no bank import.
-- **A budget counts until the next one.** A snapshot for December is also January's, until a snapshot for February starts.
-- **Projections.** Mark a snapshot as a projection to plan ahead. The dashboard draws it lighter, and an actual snapshot for the same month takes its place.
-- **Start from a copy.** A new snapshot begins with the lines of an earlier one, so you change only what differs.
-- **Dashboard.** Key figures with the change since the previous snapshot, a chart per month, snapshots side by side with a drill-down per category, and a list of what changed.
-- **Edit in place.** Type an amount in the snapshot and press Enter; only that line of the note changes.
-- **Your notes.** One note per snapshot, with the lines as an ordinary table. Readable and editable without this plugin.
-- **Private.** No network access, no telemetry. Your figures never leave your vault.
-
-![Snapshots side by side with the Children category opened, and the list of what changed between snapshots](docs/images/side-by-side.png)
+*Put snapshots side by side and open a category to see which line moved.*
 
 <table>
 <tr>
 <td><img src="docs/images/budget-snapshot.png" alt="A budget snapshot: its lines per category with an amount field each, and the change since the previous snapshot"></td>
 <td><img src="docs/images/balance-dashboard.png" alt="The assets and debts dashboard: net worth, assets and debts with a line chart over time"></td>
 </tr>
+<tr>
+<td><em>Type a new amount and press Enter.</em></td>
+<td><em>Follow what you own and owe over time.</em></td>
+</tr>
 </table>
 
-Finance Manager is a record-keeping tool. It gives no financial advice.
+All figures in the screenshots are invented.
 
-## Use
+## Who it is for
 
-Click the wallet in the ribbon, or run **Finance Manager: Open cockpit**. Pick a tab, then **New snapshot**: choose the first month (or the date, for assets and debts), give it a name and add lines.
+You want to know where you stand, not to log every purchase. Twice a year you open a spreadsheet, type in the rent, the insurance and the savings again, and lose the old version. When something big is coming, a new job, a move, a child, you want to see what it does to the month before it happens.
 
-A snapshot note looks like this:
+Money Snapshots keeps two things, each on its own tab: your *Monthly budget* (what the month costs) and your *Assets and debts* (what you own and owe). A snapshot is the whole picture at one moment, with a name such as *After the summer* or *Second child*.
 
-```markdown
----
-finance: budget
-period: 2027-02
-status: projection
-income: 5840
-expenses: 2575.83
-savings: 500
-free: 2764.17
----
+- **You see where the money goes.** Income, fixed costs, savings and what is left for living, per month, with a list of what changed since the previous snapshot.
+- **You can plan ahead.** Make a snapshot for a month that has not come yet and mark it as a projection; the dashboard draws it lighter. When that month arrives, the real one takes its place.
+- **You do it once per change.** A snapshot counts until the next one starts, and a new one begins as a copy of the last, so you only change what differs.
+- **It stays yours.** Every snapshot is an ordinary note with a table. You can read and edit it without this plugin, and nothing leaves your vault.
 
-# Second child
+There are no transactions and no bank import. Money Snapshots is a record-keeping tool and gives no financial advice.
 
-| Line | Category | Amount | Note | Key |
-| --- | --- | ---: | --- | --- |
-| Salary Robin | Income | 3350.00 |  | salary-robin |
-| Mortgage | Housing | 1240.00 |  | mortgage |
-| Daycare | Children | 310.00 | two days, after allowance | daycare |
-| Index fund | Savings | 250.00 |  | index-fund |
-| Groceries and fun | Living | 1500.00 |  | groceries-and-fun |
-```
+## Get started
 
-| Property | Meaning |
-| --- | --- |
-| `finance` | `budget` or `balance`. A note with this property is a snapshot, wherever it lives. |
-| `period` | Budget: the first month it counts for, as `YYYY-MM`. |
-| `date` | Assets and debts: the day the balances were read, as `YYYY-MM-DD`. |
-| `status` | `actual` (the default) or `projection`. |
-| `name` | Optional. Without it the name is the note's first heading, else the file name. |
-| `income`, `expenses`, `savings`, `free` | Written by the plugin from the table, for Bases and search. For assets and debts: `assets`, `debts`, `net_worth`. |
+Money Snapshots is not in the community catalog yet. Until then:
 
-### The table
+1. Build it (`npm ci && npm run build`, with Node 22.18 or later) and copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
+2. Click the wallet in the ribbon, or run **Money Snapshots: Open cockpit**.
+3. Pick a tab and click **New snapshot**: choose the month (or the date, for assets and debts), give it a name and add your lines.
 
-The first table with an amount column holds the lines. You can edit it by hand.
+Next time, make a new snapshot from the last one and change what differs.
 
-| Column | Meaning |
-| --- | --- |
-| `Line` or `Position` | The name you see. |
-| `Category` | Budget: which category it belongs to. Its role (income, expense, savings, living) comes from the settings. |
-| `Type`, `Group`, `Owner` | Assets and debts: `asset` or `debt`, a group such as *Savings* or *Home*, and whose it is. A debt is a positive amount. |
-| `Amount` | Per month for a budget, the balance for assets and debts. Stored as `1911.97`; `1.911,97` and `€ 1,911.97` are read too. |
-| `Note` | Free text. |
-| `Key` | Keeps a line the same line across snapshots, so its trend survives a new name. Made for you; leave it as it is. |
+## Under the hood
 
-Columns of your own are kept. A line without a readable amount counts as 0 and is listed at the top of the snapshot.
+A snapshot is one Markdown note with a `finance` property and a table of lines; the plugin finds these notes wherever they live and writes only the rows you change and the totals. The table is the truth, so you can edit it by hand.
 
-### How the sums work
+- [Snapshot notes](docs/snapshot-notes.md): the properties, the table and how the sums work, with an example note.
+- [Settings](docs/settings.md): folders, currency and your own budget categories.
+- [With Bubble Vault](docs/bubble-vault.md): snapshots as event packages in a dossier.
+- [Development](docs/development.md): build, check and where the code lives.
+- [Screenshots](docs/screenshots.md): how the pictures on this page are made.
 
-- **Income**: lines in a category with the role *income*.
-- **Fixed costs**: lines in a category with the role *expense*, and in any category the settings do not name.
-- **Savings**: what you set aside before living.
-- **Free for living**: income minus fixed costs and savings.
-- **Left after living budget**: free for living minus the lines with the role *living*, your budget for daily spending.
-- **Net worth**: assets minus debts.
+## Status and privacy
 
-When two budget snapshots start in the same month, the actual one counts over the projection.
+Version 0.1.0, not released yet; see the [changelog](CHANGELOG.md). Tested on desktop (Linux), not yet on mobile.
 
-## Bubble Vault
+Money Snapshots reads the notes in your vault that have a `finance` property, and to find them it goes through the list of your Markdown notes. It makes new snapshot notes in the folders you chose and changes a snapshot note, wherever it lives, only when you edit it in the cockpit, through Obsidian's own file API. In a vault with Bubble Vault it also reads `.bubble-vault/profile.toml`, looks through the file list for the vault's status view, and can put a Finder link with the vault's folder on your disk in a new snapshot note, as other events in that vault have. It makes no network requests, collects nothing and has no telemetry.
 
-In a vault with a [Bubble Vault](https://github.com/viggomeesters/obsidian-bubble-vault) profile (setting *Note layout*: Automatic), a new snapshot is an event package such as `money/20261214-budget-second-child/20261214-budget-second-child.md` in the folder you chose, usually the dossier it belongs to. It gets the event properties, a title, the Back and Finder buttons and the owner block, and counts as processed into that dossier because the dashboard already shows it. Choose *Plain notes* for one note per snapshot, such as `Finance/Budget/2027-02 Second child.md`.
-
-## Settings
-
-| Setting | Default |
-| --- | --- |
-| Monthly budget: folder | `Finance/Budget` |
-| Assets and debts: folder | `Finance/Balance` |
-| Note layout | Automatic |
-| Event names | `budget`, `balance` |
-| Currency | `EUR` |
-| Budget categories | Income, Benefits, Housing, Utilities, Transport, Health, Children, Subscriptions, Debts, Savings, Living |
-
-Budget categories are yours to rename, in any language: one per line as `Name = role`. Their order is the order and colour on the dashboard.
-
-## Privacy and access
-
-Finance Manager reads the notes with a `finance` property and writes snapshot notes in the folders you chose, through Obsidian's own file API. In a vault with Bubble Vault it also reads `.bubble-vault/profile.toml`. It makes no network requests, collects nothing and has no telemetry.
-
-## Install
-
-Not in the community catalog yet. To try it, build it (see below) and copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/finance-manager/` in your vault.
-
-## Develop
-
-```bash
-npm ci
-./scripts/check.sh
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [RELEASING.md](RELEASING.md).
-
-## License
-
-[MIT](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [MIT license](LICENSE)

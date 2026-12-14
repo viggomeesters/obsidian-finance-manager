@@ -1,8 +1,8 @@
 {
-	"name": "obsidian-finance-manager",
+	"name": "obsidian-money-snapshots",
 	"version": "0.1.0",
 	"private": true,
-	"description": "A finance cockpit: your monthly budget and your assets and debts as named snapshots with trends, stored as plain Markdown notes.",
+	"description": "See what your month costs and what you own and owe: named snapshots with trends, kept as plain Markdown notes.",
 	"license": "MIT",
 	"type": "module",
 	"scripts": {

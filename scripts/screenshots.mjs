@@ -1,0 +1,217 @@
+// Regenerates the README screenshots from an invented household.
+//
+//   node scripts/screenshots.mjs --vault <name of the test vault> [--port 9333] [--out docs/images]
+//
+// Needs an Obsidian that was started with --remote-debugging-port and has
+// Money Snapshots enabled in an empty test vault: see docs/screenshots.md.
+// It talks to Obsidian over the debugging port and needs no packages (Node
+// 22.18 or later). It only works in the vault you name, and only when that
+// vault holds no notes other than its own demo household.
+import { writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const arg = (name, fallback) => {
+	const at = process.argv.indexOf(`--${name}`);
+	return at === -1 ? fallback : process.argv[at + 1];
+};
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const port = arg("port", "9333");
+const out = resolve(root, arg("out", "docs/images"));
+const vault = arg("vault", "");
+if (!vault || !/^\d+$/.test(port ?? "")) throw new Error("Usage: node scripts/screenshots.mjs --vault <name of the test vault> [--port 9333] [--out docs/images]");
+const FOLDER = "Demo household";
+
+const targets = await (await fetch(`http://localhost:${port}/json`)).json();
+const windows = targets.filter((t) => t.type === "page" && t.url.startsWith("app://"));
+if (windows.length !== 1) throw new Error(`Expected one Obsidian window on port ${port}, found ${windows.length}. Open only the test vault.`);
+const target = windows[0];
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+	socket.addEventListener("open", resolve);
+	socket.addEventListener("error", reject);
+});
+let nextId = 0;
+const waiting = new Map();
+socket.addEventListener("close", () => {
+	for (const done of waiting.values()) done.reject(new Error("Obsidian closed the connection."));
+	waiting.clear();
+});
+socket.addEventListener("message", (event) => {
+	const message = JSON.parse(event.data);
+	const done = waiting.get(message.id);
+	if (!done) return;
+	waiting.delete(message.id);
+	if (message.error) done.reject(new Error(message.error.message));
+	else done.resolve(message.result);
+});
+const send = (method, params = {}) =>
+	new Promise((resolve, reject) => {
+		const id = ++nextId;
+		const timer = setTimeout(() => reject(new Error(`Obsidian did not answer ${method} in time.`)), 60000);
+		waiting.set(id, { resolve: (value) => (clearTimeout(timer), resolve(value)), reject: (error) => (clearTimeout(timer), reject(error)) });
+		socket.send(JSON.stringify({ id, method, params }));
+	});
+/** Runs `fn` inside Obsidian with `args` and returns what it returns. */
+async function run(fn, ...args) {
+	const result = await send("Runtime.evaluate", { expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true });
+	if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+	return result.result.value;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// --- The invented household ---
+
+const TOTAL = 8;
+const made = await run(async (folder, vault, total) => {
+	const app = window.app;
+	if (app.vault.getName() !== vault) return { error: `The open vault is "${app.vault.getName()}", not "${vault}".` };
+	const plugin = app.plugins.plugins["money-snapshots"];
+	if (!plugin) return { error: "Money Snapshots is not enabled in this vault." };
+	if (!plugin.ready) return { error: "Money Snapshots is still reading the vault; try again in a moment." };
+	const other = app.vault.getMarkdownFiles().filter((f) => !f.path.startsWith(`${folder}/`));
+	if (other.length) return { error: `This vault has ${other.length} notes of its own; use an empty test vault.` };
+	const all = [...plugin.snapshots("budget"), ...plugin.snapshots("balance")];
+	if (all.length && all.length !== total) return { error: `"${folder}" holds ${all.length} of ${total} snapshots; delete the folder and run again.` };
+	plugin.settings.folders = { budget: folder, balance: folder };
+	plugin.settings.layout = "plain";
+	plugin.settings.currency = "EUR";
+	await plugin.saveSettings();
+	if (all.length) return { made: 0 };
+	const L = (label, category, amount, extra = {}) => ({ key: label.toLowerCase().replace(/[^a-z0-9]+/g, "-"), label, category, type: "asset", owner: "", cents: Math.round(amount * 100), note: "", cells: [], ...extra });
+	const base = [
+		L("Salary Robin", "Income", 3350),
+		L("Salary Sam", "Income", 2480, { note: "four days a week" }),
+		L("Child benefit", "Benefits", 95),
+		L("Mortgage", "Housing", 1240),
+		L("Home insurance", "Housing", 38.5),
+		L("Municipal taxes", "Housing", 86),
+		L("Electricity and gas", "Utilities", 145),
+		L("Water", "Utilities", 24.75),
+		L("Internet", "Utilities", 45),
+		L("Car insurance and tax", "Transport", 112),
+		L("Train pass", "Transport", 64),
+		L("Health insurance", "Health", 318.4),
+		L("Daycare", "Children", 620, { note: "two days, after allowance" }),
+		L("Streaming", "Subscriptions", 21.98),
+		L("Phones", "Subscriptions", 32),
+		L("Gym", "Subscriptions", 29.9),
+		L("Student loan", "Debts", 138.2),
+		L("Index fund", "Savings", 400),
+		L("Buffer", "Savings", 250),
+		L("Groceries and fun", "Living", 1350),
+	];
+	const change = (lines, edits, add = [], remove = []) => [...lines.filter((l) => !remove.includes(l.label)).map((l) => (l.label in edits ? { ...l, cents: Math.round(edits[l.label] * 100) } : l)), ...add];
+	const summer = change(base, { "Salary Robin": 3200, "Electricity and gas": 128, Daycare: 590, "Index fund": 300 }, [L("Car loan", "Debts", 189)]);
+	const second = change(base, { "Salary Sam": 1890, "Child benefit": 190, Daycare: 310, "Groceries and fun": 1500, "Index fund": 250 }, [L("Parental leave pay", "Income", 410)], ["Gym"]);
+	const daycare = change(second, { "Salary Sam": 2230, Daycare: 1180, "Index fund": 300 }, [], ["Parental leave pay"]);
+	let count = 0;
+	const create = async (kind, name, at, status, lines) => {
+		const path = await plugin.createSnapshot({ kind, name, at, status, from: null });
+		if (!path) throw new Error(`Could not create ${name}.`);
+		if (!(await plugin.editLines(path, () => lines))) throw new Error(`Could not fill ${name}.`);
+		count++;
+	};
+	await create("budget", "After the summer", "2026-09", "actual", summer);
+	await create("budget", "December 2026", "2026-12", "actual", base);
+	await create("budget", "Second child", "2027-02", "projection", second);
+	await create("budget", "Both at daycare", "2027-05", "projection", daycare);
+	const B = (label, type, group, owner, amount, note = "") => L(label, group, amount, { type, owner, note });
+	const balance = (savings, fund, pension, home, mortgage, loan, car) => [
+		B("Savings account", "asset", "Savings", "Both", savings),
+		B("Buffer account", "asset", "Savings", "Both", 4000),
+		B("Index fund", "asset", "Investments", "Both", fund),
+		B("Pension pot", "asset", "Pension", "Robin", pension),
+		B("Home", "asset", "Home", "Both", home, "estimate"),
+		B("Mortgage", "debt", "Home", "Both", mortgage),
+		B("Student loan", "debt", "Loans", "Sam", loan),
+		...(car ? [B("Car loan", "debt", "Loans", "Robin", car)] : []),
+	];
+	await create("balance", "Start of 2026", "2026-01-01", "actual", balance(9200, 11800, 14100, 395000, 301500, 23900, 5300));
+	await create("balance", "Spring check-in", "2026-04-18", "actual", balance(11350, 13900, 15050, 395000, 299800, 23350, 4100));
+	await create("balance", "After the summer", "2026-09-05", "actual", balance(10100, 16400, 16300, 410000, 297700, 22700, 2300));
+	await create("balance", "December 2026", "2026-12-14", "actual", balance(13650, 18950, 17200, 410000, 296100, 22250, 0));
+	return { made: count };
+}, FOLDER, vault, TOTAL);
+if (made.error) {
+	socket.close();
+	throw new Error(made.error);
+}
+console.log(made.made ? `Made ${made.made} snapshots in "${FOLDER}".` : `Using the snapshots in "${FOLDER}".`);
+await sleep(3000);
+
+// --- The pictures ---
+
+try {
+	await send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 860, deviceScaleFactor: 2, mobile: false });
+	await run(async () => {
+		window.app.workspace.leftSplit.collapse();
+		window.app.workspace.rightSplit.collapse();
+		// Obsidian's own status bar would sit over the corner of the pictures.
+		document.body.classList.add("is-taking-shots");
+		if (!document.getElementById("money-snapshots-shots")) document.head.createEl("style", { text: ".is-taking-shots .status-bar { display: none; }", attr: { id: "money-snapshots-shots" } });
+		await window.app.plugins.plugins["money-snapshots"].openCockpit("budget");
+	});
+	await sleep(1000);
+	await pictures();
+} finally {
+	await run(() => {
+		document.body.classList.remove("is-taking-shots");
+		document.getElementById("money-snapshots-shots")?.remove();
+	}).catch(() => undefined);
+	await send("Emulation.clearDeviceMetricsOverride").catch(() => undefined);
+	socket.close();
+}
+
+async function show(kind, screen, selected = {}) {
+	await run(
+		async (kind, screen, selected) => {
+			const leaf = window.app.workspace.getLeavesOfType("money-snapshots-cockpit")[0];
+			await leaf.setViewState({ type: "money-snapshots-cockpit", active: true, state: { kind, screen, selected } });
+		},
+		kind,
+		screen,
+		selected,
+	);
+	await sleep(800);
+	await run(() => void (document.querySelector(".fm-cockpit").scrollTop = 0));
+}
+
+async function shoot(name) {
+	// The pointer rests in a corner, so no row or bar is drawn as hovered.
+	await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+	await sleep(300);
+	const clip = await run(() => {
+		const box = document.querySelector(".fm-cockpit").getBoundingClientRect();
+		return { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
+	});
+	const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+	writeFileSync(resolve(out, `${name}.png`), Buffer.from(data, "base64"));
+	console.log(`${name}.png`);
+}
+
+async function pictures() {
+await show("budget", "dashboard");
+await shoot("budget-dashboard");
+
+// Open the Children category, unless an earlier run in this session left it open.
+await run(() => {
+	const row = [...document.querySelectorAll(".fm-row-group")].find((el) => el.textContent.includes("Children"));
+	if (row.querySelector(".fm-toggle").getAttribute("aria-expanded") !== "true") row.click();
+});
+await sleep(300);
+await run(() => {
+	const sections = [...document.querySelectorAll(".fm-section")].filter((el) => el.textContent.includes("Side by side"));
+	const cockpit = document.querySelector(".fm-cockpit");
+	cockpit.scrollTop += sections[sections.length - 1].getBoundingClientRect().top - cockpit.getBoundingClientRect().top - 70;
+});
+await shoot("side-by-side");
+
+const second = await run((folder) => window.app.plugins.plugins["money-snapshots"].snapshots("budget").find((s) => s.name === "Second child" && s.path.startsWith(folder))?.path, FOLDER);
+if (!second) throw new Error('The snapshot "Second child" is missing.');
+await show("budget", "snapshots", { budget: second });
+await shoot("budget-snapshot");
+
+await show("balance", "dashboard");
+await shoot("balance-dashboard");
+}
