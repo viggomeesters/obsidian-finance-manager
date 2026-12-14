@@ -40,7 +40,7 @@ There are no transactions and no bank import. Money Snapshots is a record-keepin
 
 Money Snapshots is not in the community catalog yet. Until then:
 
-1. Build it (`npm ci && npm run build`, with Node 22.18 or later) and copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/viggomeesters/obsidian-money-snapshots/releases/latest) and copy them to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
 2. Click the wallet in the ribbon, or run **Money Snapshots: Open cockpit**.
 3. Pick a tab and click **New snapshot**: choose the month (or the date, for assets and debts), give it a name and add your lines.
 
@@ -58,7 +58,7 @@ A snapshot is one Markdown note with a `finance` property and a table of lines; 
 
 ## Status and privacy
 
-Version 0.1.0, not released yet; see the [changelog](CHANGELOG.md). Tested on desktop (Linux), not yet on mobile.
+Version 0.1.0 is the first release; see the [changelog](CHANGELOG.md). Tested on desktop (Linux), not yet on mobile.
 
 Money Snapshots reads the notes in your vault that have a `finance` property, and to find them it goes through the list of your Markdown notes. It makes new snapshot notes in the folders you chose and changes a snapshot note, wherever it lives, only when you edit it in the cockpit, through Obsidian's own file API. In a vault with Bubble Vault it also reads `.bubble-vault/profile.toml`, looks through the file list for the vault's status view, and can put a Finder link with the vault's folder on your disk in a new snapshot note, as other events in that vault have. It makes no network requests, collects nothing and has no telemetry.
 

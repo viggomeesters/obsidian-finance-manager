@@ -10,4 +10,4 @@ You can expect an acknowledgement within a week. Fixes are released as soon as t
 
 ## Supported versions
 
-There is no release yet; `main` is the only supported state. From the first release on, only the latest release gets security fixes.
+Only the latest release gets security fixes.
