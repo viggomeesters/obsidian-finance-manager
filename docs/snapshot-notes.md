@@ -29,7 +29,8 @@ free: 2764.17
 | `finance` | `budget` or `balance`. A note with this property is a snapshot, wherever it lives. |
 | `period` | Budget: the first month it counts for, as `YYYY-MM`. |
 | `date` | Assets and debts: the day the balances were read, as `YYYY-MM-DD`. |
-| `status` | `actual` (the default) or `projection`. |
+| `status` | `actual` (the default), `projection` or `scenario`. A projection is what you expect and counts in the timeline. A scenario is a what-if: it stays out of the timeline and the charts, and you put it next to the timeline under *Side by side*. |
+| `partial` | `true` for an incomplete snapshot: you noted some lines, not all. Its totals would mislead, so it stays out of the timeline. Its balances still count in the trend per position. |
 | `name` | Optional. Without it the name is the note's first heading, else the file name. |
 | `income`, `expenses`, `savings`, `free` | Written by the plugin from the table, for Bases and search. For assets and debts: `assets`, `debts`, `net_worth`. |
 
@@ -58,6 +59,34 @@ Columns of your own are kept. A line without a readable amount counts as 0 and i
 - **Net worth**: assets minus debts.
 
 When two budget snapshots start in the same month, the actual one counts over the projection.
+
+## Balance notes
+
+Have you noted the balance of one account or loan many times, without the rest? Keep those in one note per position: a balance note. Its balances show up under *Per position* on the assets and debts dashboard, together with those from your snapshots.
+
+```markdown
+---
+finance: series
+key: mortgage
+type: debt
+group: Home
+owner: Both
+---
+
+# Mortgage
+
+| Date | Amount | Note |
+| --- | ---: | --- |
+| 2024-06-30 | 309200.00 | annual statement |
+| 2024-07 | 308810.00 |  |
+```
+
+| Property | Meaning |
+| --- | --- |
+| `key` | The key of the position, the same as in the `Key` column of your snapshots, so both end up in one trend. Without it the note's name is used. |
+| `type`, `group`, `owner` | As in a snapshot's table. A position that is also in a snapshot takes these from the latest snapshot. |
+
+A date is a day (`2024-06-30`) or a month (`2024-07`, read as its last day). When a snapshot and a balance note give a balance for the same day, the snapshot counts. A row without a readable date or amount is left out and named under the chart. The plugin only reads balance notes; you write them by hand or with a script.
 
 ## What a write changes
 

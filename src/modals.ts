@@ -1,5 +1,5 @@
 import { Modal, Notice, Setting, type App } from "obsidian";
-import { atLabel, cleanCell, dateKey, isDate, isMonth, KIND_INFO, newKey, nextMonth, parseAmount, storeAmount, type Kind, type Line, type PositionType, type Snapshot, type Status } from "./model.ts";
+import { atLabel, cleanCell, dateKey, isDate, isMonth, KIND_INFO, newKey, nextMonth, parseAmount, parseStatus, storeAmount, type Kind, type Line, type PositionType, type Snapshot, type Status } from "./model.ts";
 import type MoneySnapshots from "./main.ts";
 
 function onEnter(input: HTMLInputElement, run: () => void): void {
@@ -16,6 +16,7 @@ export class NewSnapshotModal extends Modal {
 	private name: string;
 	private at: string;
 	private status: Status;
+	private partial = false;
 	private copy = true;
 	/** True until the name is typed by hand: it then follows the month or date. */
 	private autoName = true;
@@ -36,6 +37,7 @@ export class NewSnapshotModal extends Modal {
 			this.name = from.name;
 			this.at = from.at;
 			this.status = from.status;
+			this.partial = from.partial;
 			this.autoName = false;
 		} else {
 			const month = today.slice(0, 7);
@@ -79,14 +81,19 @@ export class NewSnapshotModal extends Modal {
 			});
 		new Setting(contentEl)
 			.setName("Status")
-			.setDesc("A projection is an expectation; the dashboard draws it lighter.")
+			.setDesc("A projection is what you expect; it counts until an actual snapshot takes its place. A scenario is a what-if: it never counts, and you put it next to the others.")
 			.addDropdown((dropdown) =>
 				dropdown
 					.addOption("actual", "Actual")
 					.addOption("projection", "Projection")
+					.addOption("scenario", "Scenario")
 					.setValue(this.status)
-					.onChange((value) => (this.status = value === "projection" ? "projection" : "actual")),
+					.onChange((value) => (this.status = parseStatus(value))),
 			);
+		new Setting(contentEl)
+			.setName("Incomplete")
+			.setDesc(budget ? "It misses part of the month, such as the income. It then stays out of the chart per month." : "It misses positions, such as the home or a debt. It then feeds the trend per position, not your net worth over time.")
+			.addToggle((toggle) => toggle.setValue(this.partial).onChange((value) => (this.partial = value)));
 		if (!this.edit && this.from) {
 			const from = this.from;
 			new Setting(contentEl)
@@ -110,10 +117,10 @@ export class NewSnapshotModal extends Modal {
 		}
 		const name = this.name || atLabel(this.at, this.plugin.locale);
 		if (this.edit && this.from) {
-			if (await this.plugin.editMeta(this.from, { name, at: this.at, status: this.status })) this.close();
+			if (await this.plugin.editMeta(this.from, { name, at: this.at, status: this.status, partial: this.partial })) this.close();
 			return;
 		}
-		const path = await this.plugin.createSnapshot({ kind: this.kind, name, at: this.at, status: this.status, from: this.copy ? this.from : null });
+		const path = await this.plugin.createSnapshot({ kind: this.kind, name, at: this.at, status: this.status, partial: this.partial, from: this.copy ? this.from : null });
 		if (path === null) return;
 		this.close();
 		this.onCreated?.(path);

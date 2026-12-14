@@ -7,9 +7,10 @@ Every picture in the README comes from the running plugin in an empty test vault
 | File | Shows |
 | --- | --- |
 | `images/budget-dashboard.png` | The monthly budget dashboard. |
-| `images/side-by-side.png` | Snapshots side by side, with the Children category opened. |
+| `images/side-by-side.png` | Snapshots side by side with a scenario added, and the Children category opened. |
 | `images/budget-snapshot.png` | The snapshot *Second child* with its lines. |
 | `images/balance-dashboard.png` | The assets and debts dashboard. |
+| `images/per-position.png` | The balance of one position over time, here the mortgage. |
 | `images/hero.png` | The hero at the top of the README, made from `images/hero.html`. |
 | `../assets/social-preview.png` | The same picture, for the repository's social preview. |
 
@@ -35,7 +36,7 @@ While it runs, any program on your computer can drive this Obsidian through that
 node scripts/screenshots.mjs --vault money-snapshots-demo
 ```
 
-The script makes the household in the folder `Demo household` (four budget snapshots, four for assets and debts), sets the window to 1180 × 860 at double density and writes the four pictures to `docs/images/`. It needs Node 22.18 or later and no packages. It works only in the vault you name, refuses a vault with notes of its own, and on a second run uses the household that is there. It sets the plugin's folders, note layout and currency in that test vault. The *This month* block follows today's date, so a run in a later month shows other figures there.
+The script makes the household in the folder `Demo household` (four budget snapshots and a scenario, four for assets and debts and an incomplete one, and a balance note for the mortgage), sets the window to 1180 × 860 at double density and writes the five pictures to `docs/images/`. It needs Node 22.18 or later and no packages. It works only in the vault you name, refuses a vault with notes of its own, and on a second run uses the household that is there. It sets the plugin's folders, note layout and currency in that test vault. The *This month* block follows today's date, so a run in a later month shows other figures there.
 
 ## 3. The hero
 

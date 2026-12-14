@@ -62,7 +62,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // --- The invented household ---
 
-const TOTAL = 8;
+const TOTAL = 10;
 const made = await run(async (folder, vault, total) => {
 	const app = window.app;
 	if (app.vault.getName() !== vault) return { error: `The open vault is "${app.vault.getName()}", not "${vault}".` };
@@ -106,8 +106,8 @@ const made = await run(async (folder, vault, total) => {
 	const second = change(base, { "Salary Sam": 1890, "Child benefit": 190, Daycare: 310, "Groceries and fun": 1500, "Index fund": 250 }, [L("Parental leave pay", "Income", 410)], ["Gym"]);
 	const daycare = change(second, { "Salary Sam": 2230, Daycare: 1180, "Index fund": 300 }, [], ["Parental leave pay"]);
 	let count = 0;
-	const create = async (kind, name, at, status, lines) => {
-		const path = await plugin.createSnapshot({ kind, name, at, status, from: null });
+	const create = async (kind, name, at, status, lines, partial = false) => {
+		const path = await plugin.createSnapshot({ kind, name, at, status, partial, from: null });
 		if (!path) throw new Error(`Could not create ${name}.`);
 		if (!(await plugin.editLines(path, () => lines))) throw new Error(`Could not fill ${name}.`);
 		count++;
@@ -116,6 +116,7 @@ const made = await run(async (folder, vault, total) => {
 	await create("budget", "December 2026", "2026-12", "actual", base);
 	await create("budget", "Second child", "2027-02", "projection", second);
 	await create("budget", "Both at daycare", "2027-05", "projection", daycare);
+	await create("budget", "Sam back to four days", "2027-02", "scenario", change(second, { "Salary Sam": 2480, Daycare: 620, "Index fund": 400 }));
 	const B = (label, type, group, owner, amount, note = "") => L(label, group, amount, { type, owner, note });
 	const balance = (savings, fund, pension, home, mortgage, loan, car) => [
 		B("Savings account", "asset", "Savings", "Both", savings),
@@ -131,6 +132,14 @@ const made = await run(async (folder, vault, total) => {
 	await create("balance", "Spring check-in", "2026-04-18", "actual", balance(11350, 13900, 15050, 395000, 299800, 23350, 4100));
 	await create("balance", "After the summer", "2026-09-05", "actual", balance(10100, 16400, 16300, 410000, 297700, 22700, 2300));
 	await create("balance", "December 2026", "2026-12-14", "actual", balance(13650, 18950, 17200, 410000, 296100, 22250, 0));
+	await create("balance", "Savings check", "2026-06-20", "actual", [B("Savings account", "asset", "Savings", "Both", 12200), B("Buffer account", "asset", "Savings", "Both", 4000), B("Index fund", "asset", "Investments", "Both", 15100)], true);
+	// A balance series: what the bank's yearly statements say about the mortgage.
+	const rows = [];
+	for (let i = 0; i < 30; i++) {
+		const date = new Date(Date.UTC(2024, 5 + i, 1));
+		rows.push(`| ${date.toISOString().slice(0, 7)} | ${(309200 - i * 437 - (i > 14 ? 2500 : 0)).toFixed(2)} | ${i === 15 ? "extra repayment" : ""} |`);
+	}
+	await app.vault.create(`${folder}/Mortgage balance.md`, `---\nfinance: series\nkey: mortgage\ntype: debt\ngroup: Home\nowner: Both\n---\n\n# Mortgage\n\n| Date | Amount | Note |\n| --- | ---: | --- |\n${rows.join("\n")}\n`);
 	return { made: count };
 }, FOLDER, vault, TOTAL);
 if (made.error) {
@@ -163,15 +172,16 @@ try {
 	socket.close();
 }
 
-async function show(kind, screen, selected = {}) {
+async function show(kind, screen, selected = {}, more = {}) {
 	await run(
-		async (kind, screen, selected) => {
+		async (kind, screen, selected, more) => {
 			const leaf = window.app.workspace.getLeavesOfType("money-snapshots-cockpit")[0];
-			await leaf.setViewState({ type: "money-snapshots-cockpit", active: true, state: { kind, screen, selected } });
+			await leaf.setViewState({ type: "money-snapshots-cockpit", active: true, state: { kind, screen, selected, extra: {}, ...more } });
 		},
 		kind,
 		screen,
 		selected,
+		more,
 	);
 	await sleep(800);
 	await run(() => void (document.querySelector(".fm-cockpit").scrollTop = 0));
@@ -194,6 +204,11 @@ async function pictures() {
 await show("budget", "dashboard");
 await shoot("budget-dashboard");
 
+// Side by side, with the scenario next to the timeline.
+const whatIf = await run((folder) => window.app.plugins.plugins["money-snapshots"].snapshots("budget").find((s) => s.status === "scenario" && s.path.startsWith(folder))?.path, FOLDER);
+if (!whatIf) throw new Error("The scenario is missing.");
+await show("budget", "dashboard", {}, { extra: { budget: [whatIf] } });
+
 // Open the Children category, unless an earlier run in this session left it open.
 await run(() => {
 	const row = [...document.querySelectorAll(".fm-row-group")].find((el) => el.textContent.includes("Children"));
@@ -214,4 +229,12 @@ await shoot("budget-snapshot");
 
 await show("balance", "dashboard");
 await shoot("balance-dashboard");
+
+await show("balance", "dashboard", {}, { position: "mortgage" });
+await run(() => {
+	const section = [...document.querySelectorAll(".fm-section")].find((el) => el.textContent.includes("Per position"));
+	const cockpit = document.querySelector(".fm-cockpit");
+	cockpit.scrollTop += section.getBoundingClientRect().top - cockpit.getBoundingClientRect().top - 70;
+});
+await shoot("per-position");
 }
