@@ -16,13 +16,15 @@ import {
 	parseAmount,
 	storeAmount,
 	parseKind,
+	positionTrends,
 	previousOf,
+	timeline,
 	roleOf,
 	shortMonth,
-	sortSnapshots,
 	type CompareRow,
 	type Kind,
 	type Line,
+	type PositionTrend,
 	type PositionType,
 	type Role,
 	type Snapshot,
@@ -48,14 +50,23 @@ interface State {
 	kind: Kind;
 	screen: Screen;
 	selected: Partial<Record<Kind, string>>;
+	/** Scenarios and incomplete snapshots put next to the timeline in the side-by-side table, by path. */
+	extra: Partial<Record<Kind, string[]>>;
+	/** The position whose balances over time are drawn, by key. */
+	position: string | null;
 }
+
+/** Where a snapshot is listed: in the course of time, among the what-ifs or among the incomplete ones. */
+type Shelf = "timeline" | "scenario" | "partial";
+const SHELF_LABEL: Record<Shelf, string> = { timeline: "Timeline", scenario: "Scenarios", partial: "Incomplete" };
+const shelfOf = (snapshot: Snapshot): Shelf => (snapshot.status === "scenario" ? "scenario" : snapshot.partial ? "partial" : "timeline");
 
 /** Whether more of something is good, bad or neither. */
 type Sense = "up" | "down" | null;
 
 /** Draws the cockpit into `root` and redraws it when a snapshot changes. */
 export class Cockpit {
-	state: State = { kind: "budget", screen: "dashboard", selected: {} };
+	state: State = { kind: "budget", screen: "dashboard", selected: {}, extra: {}, position: null };
 	/** Rows opened in the side-by-side table. */
 	private open = new Set<string>();
 	private unsubscribe: (() => void) | null = null;
@@ -103,7 +114,8 @@ export class Cockpit {
 		const body = root.createDiv({ cls: "fm-body" });
 		const snapshots = this.plugin.snapshots(this.state.kind);
 		if (!this.plugin.ready) body.createDiv({ cls: "fm-empty", text: "Reading your snapshots…" });
-		else if (!snapshots.length) this.empty(body);
+		// Balance notes alone are enough for the assets and debts dashboard: it shows them per position.
+		else if (!snapshots.length && !(this.state.kind === "balance" && this.state.screen === "dashboard" && this.plugin.series().length)) this.empty(body);
 		else if (this.state.screen === "snapshots") this.snapshotScreen(body, snapshots);
 		else if (this.state.kind === "budget") this.budgetDashboard(body, snapshots);
 		else this.balanceDashboard(body, snapshots);
@@ -195,6 +207,20 @@ export class Cockpit {
 
 	private badge(parent: HTMLElement, snapshot: Snapshot): void {
 		if (snapshot.status === "projection") parent.createSpan({ cls: "fm-badge", text: "Projection" });
+		if (snapshot.status === "scenario") parent.createSpan({ cls: "fm-badge", text: "Scenario" });
+		if (snapshot.partial) parent.createSpan({ cls: "fm-badge", text: "Incomplete" });
+	}
+
+	/** ` · projection`, ` · scenario`, ` · incomplete` behind a time. */
+	private marks(snapshot: Snapshot): string {
+		return `${snapshot.status === "actual" ? "" : ` · ${snapshot.status}`}${snapshot.partial ? " · incomplete" : ""}`;
+	}
+
+	/** Shown where the timeline is empty: there are only scenarios or incomplete snapshots. */
+	private noTimeline(body: HTMLElement): void {
+		const el = body.createDiv({ cls: "fm-empty" });
+		el.createDiv({ cls: "fm-empty-title", text: "Nothing in the timeline yet" });
+		el.createDiv({ text: "There are only scenarios or incomplete snapshots so far. Make a complete snapshot of how things are to see totals and a trend." });
 	}
 
 	/** `Second child · from February 2027`; only the time when the name says the same. */
@@ -208,7 +234,8 @@ export class Cockpit {
 		if (!snapshots.length) return null;
 		const chosen = snapshots.find((s) => s.path === this.state.selected[this.state.kind]);
 		if (chosen) return chosen;
-		return this.current(snapshots);
+		const line = timeline(snapshots);
+		return this.current(line.length ? line : snapshots);
 	}
 
 	/** The snapshot that counts today, else the first one ahead. */
@@ -228,8 +255,14 @@ export class Cockpit {
 
 	// --- Budget dashboard ---
 
-	private budgetDashboard(body: HTMLElement, snapshots: Snapshot[]): void {
+	private budgetDashboard(body: HTMLElement, all: Snapshot[]): void {
 		const rules = this.plugin.settings.categories;
+		const snapshots = timeline(all);
+		if (!snapshots.length) {
+			this.noTimeline(body);
+			this.compare(body, snapshots, all);
+			return;
+		}
 		const month = dateKey(new Date()).slice(0, 7);
 		const now = effectiveBudget(snapshots, month) ?? snapshots[0];
 		const before = previousOf(now, snapshots);
@@ -251,12 +284,12 @@ export class Cockpit {
 			const section = this.section(body, "Where the money goes", "Per month; a snapshot counts until the next one starts");
 			const spending = (lines: Line[]) => lines.filter((l) => ["expense", "savings"].includes(roleOf(l.category, rules)));
 			const order = categoryOrder(series.flatMap((p) => spending(p.snapshot.lines).map((l) => l.category)), rules);
-			const every = series.length > 18 ? 3 : series.length > 9 ? 2 : 1;
+			const every = series.length > 60 ? 12 : series.length > 36 ? 6 : series.length > 18 ? 3 : series.length > 9 ? 2 : 1;
 			const bars: Bar[] = series.map((point, index) => {
 				const t = budgetTotals(point.snapshot.lines, rules);
 				const groups = byCategory(spending(point.snapshot.lines), order);
 				return {
-					tick: index % every === 0 ? shortMonth(point.month, index === 0 || point.month.endsWith("-01"), this.plugin.locale) : "",
+					tick: index % every === 0 ? shortMonth(point.month, index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
 					marker: t.income,
 					light: point.snapshot.status === "projection",
 					segments: groups.map((g) => ({ label: g.category, cents: g.cents, colour: this.categoryColour(g.category) })),
@@ -276,13 +309,20 @@ export class Cockpit {
 				...(series.some((p) => p.snapshot.status === "projection") ? [{ label: "Projection", colour: "fm-c-other", shape: "light" as const }] : []),
 			]);
 		}
-		this.compare(body, snapshots);
+		this.compare(body, snapshots, all);
 		this.changes(body, snapshots);
 	}
 
 	// --- Balance dashboard ---
 
-	private balanceDashboard(body: HTMLElement, snapshots: Snapshot[]): void {
+	private balanceDashboard(body: HTMLElement, all: Snapshot[]): void {
+		const snapshots = timeline(all);
+		if (!snapshots.length) {
+			this.noTimeline(body);
+			this.positions(body, all);
+			this.compare(body, snapshots, all);
+			return;
+		}
 		const now = this.current(snapshots);
 		const before = previousOf(now, snapshots);
 		const totals = balanceTotals(now.lines);
@@ -322,17 +362,111 @@ export class Cockpit {
 			lineChart(section, points, lines, (cents) => this.plugin.money(cents, true), "Net worth, assets and debts per snapshot");
 			legend(section, [...lines.map((l) => ({ ...l, shape: "line" as const })), ...(dated.some((s) => s.status === "projection") ? [{ label: "Open dot: projection", colour: "fm-c-other", shape: "light" as const }] : [])]);
 		}
-		this.compare(body, snapshots);
+		this.positions(body, all);
+		this.compare(body, snapshots, all);
 		this.changes(body, snapshots);
+	}
+
+	// --- Per position ---
+
+	/** The balances of one position over time, from every snapshot that says how it was and from the balance series. */
+	private positions(body: HTMLElement, all: Snapshot[]): void {
+		const trends = positionTrends(all, this.plugin.series())
+			.filter((t) => t.points.length > 0)
+			.sort((a, b) => (a.type === b.type ? 0 : a.type === "asset" ? -1 : 1) || b.points[b.points.length - 1].cents - a.points[a.points.length - 1].cents);
+		if (!trends.some((t) => t.points.length > 1)) return;
+		const section = this.section(body, "Per position", "Every balance you noted, also from incomplete snapshots and balance notes");
+		const chosen = trends.find((t) => t.key === this.state.position) ?? [...trends].sort((a, b) => b.points.length - a.points.length)[0];
+		const list = section.createDiv({ cls: "fm-positions", attr: { role: "tablist", "aria-label": "Position" } });
+		for (const trend of trends) {
+			const active = trend.key === chosen.key;
+			const last = trend.points[trend.points.length - 1];
+			const chip = list.createEl("button", { cls: ["fm-pick", active ? "is-active" : ""], attr: { role: "tab", "aria-selected": String(active), type: "button" } });
+			chip.createDiv({ cls: "fm-pick-name", text: trend.label });
+			chip.createDiv({ cls: "fm-pick-sub", text: `${trend.type === "debt" ? "Debt" : "Asset"} · ${this.plugin.money(last.cents, true)} · ${trend.points.length}×` });
+			chip.addEventListener("click", () => this.set({ position: trend.key }));
+		}
+		this.positionChart(section, chosen);
+	}
+
+	private positionChart(section: HTMLElement, trend: PositionTrend): void {
+		const first = trend.points[0];
+		const last = trend.points[trend.points.length - 1];
+		const head = section.createDiv({ cls: "fm-position-head" });
+		head.createSpan({ cls: "fm-position-name", text: trend.label });
+		const facts = [trend.type === "debt" ? "Debt" : "Asset", trend.group, trend.owner].filter(Boolean).join(" · ");
+		head.createSpan({ cls: "fm-muted", text: facts });
+		const sum = section.createDiv({ cls: "fm-position-sum" });
+		sum.createSpan({ text: `${this.plugin.money(last.cents)} on ${atLabel(last.date, this.plugin.locale)}` });
+		if (trend.points.length > 1) {
+			this.deltaEl(sum, last.cents - first.cents, trend.type === "debt" ? "down" : "up");
+			sum.createSpan({ cls: "fm-muted", text: `since ${atLabel(first.date, this.plugin.locale)} (${this.plugin.money(first.cents)})` });
+		}
+		for (const one of this.plugin.series().filter((s) => s.key === trend.key && s.problems.length)) {
+			const problems = section.createDiv({ cls: "fm-problems" });
+			for (const problem of one.problems) problems.createDiv({ text: `${one.label}: ${problem}` });
+		}
+		if (trend.points.length < 2) return;
+		const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
+		const years = last.date.slice(0, 4) !== first.date.slice(0, 4);
+		// A long history names each year once, at its first balance.
+		const long = years && trend.points.length > 12;
+		const points: LinePoint[] = trend.points.map((p, index) => ({
+			x: day(p.date),
+			tick: !long ? shortMonth(p.date.slice(0, 7), true, this.plugin.locale) : index === 0 || trend.points[index - 1].date.slice(0, 4) !== p.date.slice(0, 4) ? p.date.slice(0, 4) : "",
+			values: [p.cents],
+			light: false,
+			tip: (el) => {
+				el.createDiv({ cls: "fm-tip-title", text: atLabel(p.date, this.plugin.locale) });
+				if (p.note) el.createDiv({ cls: "fm-muted", text: p.note });
+				tipRow(el, trend.label, this.plugin.money(p.cents), trend.type === "debt" ? "fm-c1" : "fm-c0");
+			},
+		}));
+		lineChart(section, points, [{ label: "", colour: trend.type === "debt" ? "fm-c1" : "fm-c0" }], (cents) => this.plugin.money(cents, true), `The balance of ${trend.label} over time`);
 	}
 
 	// --- Side by side ---
 
-	private compare(body: HTMLElement, all: Snapshot[]): void {
-		const snapshots = all.slice(-COMPARE);
+	/** The latest snapshots of the timeline side by side, followed by the scenarios and incomplete snapshots you add. */
+	private compare(body: HTMLElement, line: Snapshot[], all: Snapshot[]): void {
 		const kind = this.state.kind;
 		const rules = this.plugin.settings.categories;
-		const section = this.section(body, "Side by side", all.length > COMPARE ? `The latest ${COMPARE} of ${all.length} snapshots. Click a row to open it.` : "Click a row to open it.");
+		const base = line.slice(-COMPARE);
+		const others = all.filter((s) => shelfOf(s) !== "timeline");
+		const added = (this.state.extra[kind] ?? []).map((path) => others.find((s) => s.path === path)).filter((s): s is Snapshot => !!s);
+		const snapshots = [...base, ...added];
+		if (!snapshots.length && !others.length) return;
+		const section = this.section(body, "Side by side", line.length > COMPARE ? `The latest ${COMPARE} of ${line.length} snapshots in the timeline. Click a row to open it.` : "Click a row to open it.");
+		if (others.length) {
+			const bar = section.createDiv({ cls: "fm-extra" });
+			const setExtra = (paths: string[]) => this.set({ extra: { ...this.state.extra, [kind]: paths } });
+			for (const snapshot of added) {
+				const chip = bar.createEl("button", { cls: "fm-chip", attr: { type: "button", "aria-label": `Remove ${snapshot.name} from the comparison` } });
+				chip.createSpan({ text: snapshot.name });
+				setIcon(chip.createSpan(), "x");
+				chip.addEventListener("click", () => setExtra(added.filter((s) => s.path !== snapshot.path).map((s) => s.path)));
+			}
+			const free = others.filter((s) => !added.includes(s));
+			if (free.length) {
+				const select = bar.createEl("select", { cls: "dropdown", attr: { "aria-label": "Add a scenario or an incomplete snapshot to the comparison" } });
+				select.createEl("option", { value: "", text: added.length ? "Add another…" : "Compare with a scenario…" });
+				for (const snapshot of [...free].reverse()) select.createEl("option", { value: snapshot.path, text: `${snapshot.name}${snapshot.at ? ` · ${kind === "budget" ? shortMonth(snapshot.at, true, this.plugin.locale) : snapshot.at}` : ""}${snapshot.partial ? " · incomplete" : ""}` });
+				select.addEventListener("change", () => {
+					if (select.value) setExtra([...added.map((s) => s.path), select.value]);
+				});
+			}
+		}
+		if (!snapshots.length) return;
+		// What a column is compared with: the one before it. An added scenario is compared with the snapshot of the
+		// timeline that counts in its month, as on the snapshots screen, when that one is shown. An incomplete
+		// snapshot is compared with nothing: its totals miss lines.
+		const references = snapshots.map((snapshot, index) => {
+			if (index < base.length) return index - 1;
+			if (snapshot.partial) return -1;
+			const before = previousOf(snapshot, all);
+			return before ? base.findIndex((s) => s.path === before.path) : -1;
+		});
+		const reference = (index: number) => references[index] ?? -1;
 		const table = section.createDiv({ cls: "fm-table-wrap" }).createEl("table", { cls: "fm-table" });
 		const headRow = table.createEl("thead").createEl("tr");
 		headRow.createEl("th", { text: "" });
@@ -341,7 +475,7 @@ export class Cockpit {
 			const link = th.createEl("button", { cls: "fm-link", text: snapshot.name, attr: { type: "button", "aria-label": `Open snapshot ${snapshot.name}` } });
 			link.addEventListener("click", () => this.select(snapshot));
 			const sub = th.createDiv({ cls: "fm-muted fm-th-sub", text: snapshot.at ? (kind === "budget" ? shortMonth(snapshot.at, true, this.plugin.locale) : snapshot.at) : "No date" });
-			if (snapshot.status === "projection") sub.appendText(" · projection");
+			sub.appendText(this.marks(snapshot));
 		}
 		const tbody = table.createEl("tbody");
 		const cells = (tr: HTMLElement, values: (number | null)[], sense: Sense) => {
@@ -352,7 +486,7 @@ export class Cockpit {
 					continue;
 				}
 				td.createDiv({ text: this.plugin.money(value) });
-				const before = index > 0 ? (values[index - 1] ?? 0) : null;
+				const before = reference(index) >= 0 ? (values[reference(index)] ?? 0) : null;
 				if (before !== null && value !== before) this.deltaEl(td.createDiv({ cls: "fm-cell-delta" }), value - before, sense);
 			}
 		};
@@ -460,8 +594,20 @@ export class Cockpit {
 		if (!selected) return;
 		const kind = selected.kind;
 		const rules = this.plugin.settings.categories;
+		const shelf = shelfOf(selected);
+		const shelves = (["timeline", "scenario", "partial"] as Shelf[]).map((id) => ({ id, snapshots: snapshots.filter((s) => shelfOf(s) === id) })).filter((s) => s.snapshots.length);
+		if (shelves.length > 1) {
+			const bar = body.createDiv({ cls: "fm-shelves", attr: { role: "group", "aria-label": "Kind of snapshot" } });
+			for (const one of shelves) {
+				const active = one.id === shelf;
+				const button = bar.createEl("button", { cls: ["fm-screen", active ? "is-active" : ""], attr: { "aria-pressed": String(active), type: "button" } });
+				button.createSpan({ text: SHELF_LABEL[one.id] });
+				button.createSpan({ cls: "fm-count", text: String(one.snapshots.length) });
+				button.addEventListener("click", () => this.select(one.id === "timeline" ? this.current(one.snapshots) : one.snapshots[one.snapshots.length - 1]));
+			}
+		}
 		const picker = body.createDiv({ cls: "fm-picker", attr: { role: "tablist", "aria-label": "Snapshot" } });
-		for (const snapshot of [...snapshots].reverse()) {
+		for (const snapshot of snapshots.filter((s) => shelfOf(s) === shelf).reverse()) {
 			const active = snapshot.path === selected.path;
 			const chip = picker.createEl("button", { cls: ["fm-pick", active ? "is-active" : ""], attr: { role: "tab", "aria-selected": String(active), type: "button" } });
 			chip.createDiv({ cls: "fm-pick-name", text: snapshot.name });
@@ -477,9 +623,13 @@ export class Cockpit {
 		const title = head.createDiv({ cls: "fm-snapshot-title" });
 		title.createEl("h3", { text: selected.name });
 		this.badge(title, selected);
-		const next = sortSnapshots(snapshots).find((s) => s.at > selected.at);
+		const next = timeline(snapshots).find((s) => s.at > selected.at);
 		const period =
-			kind === "budget"
+			shelf === "scenario"
+				? `A scenario${selected.at ? ` for ${atLabel(selected.at, this.plugin.locale)}` : ""}. It does not count in the timeline; put it next to it under Side by side.`
+				: shelf === "partial"
+					? `Incomplete${selected.at ? `, ${atLabel(selected.at, this.plugin.locale)}` : ""}. It does not count in the totals over time.`
+					: kind === "budget"
 				? selected.at
 					? `Counts from ${atLabel(selected.at, this.plugin.locale)}${next ? ` until ${next.name} starts in ${atLabel(next.at, this.plugin.locale)}` : ""}`
 					: "No first month yet"
@@ -504,17 +654,19 @@ export class Cockpit {
 		}
 
 		const before = previousOf(selected, snapshots);
+		// The totals of an incomplete snapshot miss lines, so only its lines are compared.
+		const whole = !selected.partial;
 		const cards = panel.createDiv({ cls: "fm-cards is-compact" });
 		if (kind === "budget") {
 			const t = budgetTotals(selected.lines, rules);
-			const o = before ? budgetTotals(before.lines, rules) : null;
+			const o = before && whole ? budgetTotals(before.lines, rules) : null;
 			this.card(cards, "Income", t.income, o ? t.income - o.income : null, "up");
 			this.card(cards, "Fixed costs", t.expenses, o ? t.expenses - o.expenses : null, "down");
 			this.card(cards, "Savings", t.savings, o ? t.savings - o.savings : null, "up");
 			this.card(cards, "Free for living", t.free, o ? t.free - o.free : null, "up");
 		} else {
 			const t = balanceTotals(selected.lines);
-			const o = before ? balanceTotals(before.lines) : null;
+			const o = before && whole ? balanceTotals(before.lines) : null;
 			this.card(cards, "Net worth", t.net, o ? t.net - o.net : null, "up");
 			this.card(cards, "Assets", t.assets, o ? t.assets - o.assets : null, "up");
 			this.card(cards, "Debts", t.debts, o ? t.debts - o.debts : null, "down");
@@ -548,7 +700,7 @@ export class Cockpit {
 			}
 		}
 		const gone = [...old.values()].filter((l) => !selected.lines.some((n) => n.key === l.key));
-		if (gone.length) panel.createDiv({ cls: "fm-muted fm-gone", text: `No longer here: ${gone.map((l) => `${l.label} (${this.plugin.money(l.cents)})`).join(", ")}.` });
+		if (gone.length && whole) panel.createDiv({ cls: "fm-muted fm-gone", text: `No longer here: ${gone.map((l) => `${l.label} (${this.plugin.money(l.cents)})`).join(", ")}.` });
 		const add = panel.createEl("button", { cls: "fm-chip fm-add-line", attr: { type: "button" } });
 		setIcon(add.createSpan(), "plus");
 		add.createSpan({ text: `Add ${KIND_INFO[kind].line.toLowerCase()}` });
@@ -661,6 +813,14 @@ export class FinanceView extends ItemView {
 		const kind = parseKind(raw.kind);
 		if (kind) this.cockpit.state.kind = kind;
 		if (raw.screen === "dashboard" || raw.screen === "snapshots") this.cockpit.state.screen = raw.screen;
+		if (typeof raw.position === "string") this.cockpit.state.position = raw.position;
+		if (typeof raw.extra === "object" && raw.extra !== null) {
+			const extra = raw.extra as Record<string, unknown>;
+			for (const k of ["budget", "balance"] as Kind[]) {
+				const paths = extra[k];
+				if (Array.isArray(paths)) this.cockpit.state.extra[k] = paths.filter((p): p is string => typeof p === "string");
+			}
+		}
 		if (typeof raw.selected === "object" && raw.selected !== null) {
 			const selected = raw.selected as Record<string, unknown>;
 			for (const k of ["budget", "balance"] as Kind[]) {

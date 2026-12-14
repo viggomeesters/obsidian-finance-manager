@@ -22,11 +22,15 @@ import {
 	parseKind,
 	parseLines,
 	sortSnapshots,
+	timeline,
 	toSnapshot,
 	totalProperties,
 	withTitle,
 	writeLines,
 	type Frontmatter,
+	isSeries,
+	toSeries,
+	type BalanceSeries,
 	type Kind,
 	type Line,
 	type Snapshot,
@@ -42,6 +46,8 @@ export interface NewSnapshot {
 	/** `YYYY-MM` for a budget, `YYYY-MM-DD` for a balance. */
 	at: string;
 	status: Status;
+	/** Incomplete: it does not count in the totals over time. */
+	partial?: boolean;
 	/** The snapshot whose lines the new one starts with. */
 	from: Snapshot | null;
 }
@@ -52,6 +58,8 @@ export default class MoneySnapshots extends Plugin {
 
 	/** Every snapshot in the vault by path; null until the first read is done. */
 	private index: Map<string, Snapshot> | null = null;
+	/** Every balance series (`finance: series`) in the vault by path. */
+	private seriesIndex = new Map<string, BalanceSeries>();
 	private building: Promise<void> | null = null;
 
 	async onload(): Promise<void> {
@@ -89,7 +97,8 @@ export default class MoneySnapshots extends Plugin {
 	}
 
 	openNew(kind: Kind, from?: Snapshot | null): void {
-		const all = this.snapshots(kind);
+		// A new snapshot continues the timeline, not a scenario or an incomplete one.
+		const all = timeline(this.snapshots(kind));
 		new NewSnapshotModal(this.app, this, kind, from === undefined ? (all[all.length - 1] ?? null) : from).open();
 	}
 
@@ -130,12 +139,25 @@ export default class MoneySnapshots extends Plugin {
 		return sortSnapshots([...this.index.values()].filter((s) => s.kind === kind));
 	}
 
+	/** The balance series: one note per position with its balances on a row of dates. */
+	series(): BalanceSeries[] {
+		return [...this.seriesIndex.values()];
+	}
+
 	snapshotAt(path: string): Snapshot | null {
 		return this.index?.get(path) ?? null;
 	}
 
 	private isSnapshot(file: TFile): boolean {
-		return file.extension === "md" && parseKind(this.app.metadataCache.getFileCache(file)?.frontmatter?.finance) !== null;
+		if (file.extension !== "md") return false;
+		const finance: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.finance;
+		return parseKind(finance) !== null || isSeries(finance);
+	}
+
+	private async readSeries(file: TFile, content?: string): Promise<BalanceSeries | null> {
+		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		if (!fm || !isSeries(fm.finance)) return null;
+		return toSeries(file.path, { ...fm }, content ?? (await this.app.vault.cachedRead(file)));
 	}
 
 	private async read(file: TFile, content?: string): Promise<Snapshot | null> {
@@ -150,16 +172,20 @@ export default class MoneySnapshots extends Plugin {
 		this.building ??= (async () => {
 			await this.loadStyle();
 			const index = new Map<string, Snapshot>();
+			const seriesIndex = new Map<string, BalanceSeries>();
 			for (const file of this.app.vault.getMarkdownFiles()) {
 				if (!this.isSnapshot(file)) continue;
 				try {
 					const snapshot = await this.read(file);
 					if (snapshot) index.set(file.path, snapshot);
+					const series = await this.readSeries(file);
+					if (series) seriesIndex.set(file.path, series);
 				} catch (error) {
 					console.error(`Money Snapshots: could not read ${file.path}`, error);
 				}
 			}
 			this.index = index;
+			this.seriesIndex = seriesIndex;
 			this.building = null;
 			this.notify();
 			// A note that changed while the notes were read is read again.
@@ -205,23 +231,32 @@ export default class MoneySnapshots extends Plugin {
 			this.app.metadataCache.on("changed", (file, data) => {
 				if (this.building) this.missed = true;
 				if (!this.index) return;
-				const had = this.index.has(file.path);
+				const had = this.index.has(file.path) || this.seriesIndex.has(file.path);
 				if (!had && !this.isSnapshot(file)) return;
-				void this.read(file, data).then((snapshot) => {
+				void Promise.all([this.read(file, data), this.readSeries(file, data)]).then(([snapshot, series]) => {
 					if (!this.index) return;
 					if (snapshot) this.index.set(file.path, snapshot);
 					else this.index.delete(file.path);
+					if (series) this.seriesIndex.set(file.path, series);
+					else this.seriesIndex.delete(file.path);
 					this.notify();
 				});
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("delete", (file) => {
-				if (this.index?.delete(file.path)) this.notify();
+				const series = this.seriesIndex.delete(file.path);
+				if (this.index?.delete(file.path) || series) this.notify();
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
+				const series = this.seriesIndex.get(oldPath);
+				if (series) {
+					this.seriesIndex.delete(oldPath);
+					this.seriesIndex.set(file.path, { ...series, path: file.path, points: series.points.map((p) => ({ ...p, path: file.path })) });
+					this.notify();
+				}
 				const old = this.index?.get(oldPath);
 				if (!this.index || !old) return;
 				this.index.delete(oldPath);
@@ -298,8 +333,8 @@ export default class MoneySnapshots extends Plugin {
 		);
 	}
 
-	/** Changes a snapshot's name, month or date, and status. */
-	editMeta(snapshot: Snapshot, meta: { name: string; at: string; status: Status }): Promise<boolean> {
+	/** Changes a snapshot's name, month or date, status and whether it is incomplete. */
+	editMeta(snapshot: Snapshot, meta: { name: string; at: string; status: Status; partial: boolean }): Promise<boolean> {
 		return this.report(
 			this.queue(async () => {
 				const file = this.fileAt(snapshot.path);
@@ -315,6 +350,8 @@ export default class MoneySnapshots extends Plugin {
 					if (!titled) fm.name = meta.name;
 					fm[snapshot.kind === "budget" ? "period" : "date"] = meta.at;
 					fm.status = meta.status;
+					if (meta.partial) fm.partial = true;
+					else delete fm.partial;
 				});
 			}),
 			`${meta.name}: saved`,
@@ -355,6 +392,7 @@ export default class MoneySnapshots extends Plugin {
 						fm.finance = add.kind;
 						fm[add.kind === "budget" ? "period" : "date"] = add.at;
 						fm.status = add.status;
+						if (add.partial) fm.partial = true;
 						for (const [key, value] of Object.entries(totalProperties(add.kind, lines, this.settings.categories))) fm[key] = value;
 						if (events) {
 							applyEventProperties(fm, this.style, `finance-${add.kind}`, today);

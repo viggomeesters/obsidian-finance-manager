@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Status *scenario*: a what-if that stays out of the timeline and the charts. Add it to *Side by side* to compare it with the snapshot that counts in its month (#9).
+- Incomplete snapshots (`partial: true`): some lines noted, not all. They stay out of the timeline; their balances count per position.
+- *Per position* on the assets and debts dashboard: the balance of one position over time, from every actual snapshot and from balance notes (`finance: series`), a note per position with a table of dates and balances.
+- The snapshots screen sorts snapshots into timeline, scenarios and incomplete.
+
+### Changed
+
+- The charts show the whole history instead of the latest part.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

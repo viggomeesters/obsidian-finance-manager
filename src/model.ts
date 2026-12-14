@@ -3,7 +3,12 @@
 // dashboard shows. Amounts are whole cents everywhere.
 
 export type Kind = "budget" | "balance";
-export type Status = "actual" | "projection";
+/**
+ * `actual`: how it was or is. `projection`: what is expected; it counts in the
+ * timeline until an actual snapshot takes its place. `scenario`: a what-if
+ * that never counts in the timeline and is only put next to it.
+ */
+export type Status = "actual" | "projection" | "scenario";
 /** What a budget category does in the sums. */
 export type Role = "income" | "expense" | "savings" | "living";
 export type PositionType = "asset" | "debt";
@@ -37,6 +42,8 @@ export interface Snapshot {
 	/** Budget: the first month it counts for, `YYYY-MM`. Balance: its date, `YYYY-MM-DD`. */
 	at: string;
 	status: Status;
+	/** Incomplete: it misses lines that belong to the whole picture, so it feeds the trend per line but not the totals over time. */
+	partial: boolean;
 	lines: Line[];
 	/** What could not be read, in words for the reader. */
 	problems: string[];
@@ -593,6 +600,15 @@ export function kindInText(content: string): Kind | null {
 	return parseKind(/^finance:\s*["']?([A-Za-z]+)["']?\s*(?:#.*)?$/m.exec(head)?.[1]);
 }
 
+export function parseStatus(value: unknown): Status {
+	const status = text(value).toLowerCase();
+	return status === "projection" || status === "scenario" ? status : "actual";
+}
+
+function isTrue(value: unknown): boolean {
+	return value === true || ["true", "yes"].includes(text(value).toLowerCase());
+}
+
 /**
  * The snapshot in a note, or null when the note is none: it needs a `finance`
  * property of `budget` or `balance`. A snapshot without a usable `period` or
@@ -625,7 +641,8 @@ export function toSnapshot(path: string, fm: Frontmatter, content: string): Snap
 		kind,
 		name: text(fm.name) || titleOf(content) || base,
 		at,
-		status: text(fm.status).toLowerCase() === "projection" ? "projection" : "actual",
+		status: parseStatus(fm.status),
+		partial: isTrue(fm.partial),
 		lines: parsed.lines,
 		problems,
 	};
@@ -645,11 +662,25 @@ export function sortSnapshots(snapshots: Snapshot[]): Snapshot[] {
 	);
 }
 
-/** The snapshot before `snapshot` in time order, or null. */
+/** The snapshots that make up the course of time: no scenarios and no incomplete ones. In time order. */
+export function timeline(snapshots: Snapshot[]): Snapshot[] {
+	return sortSnapshots(snapshots.filter((s) => s.status !== "scenario" && !s.partial));
+}
+
+/**
+ * The snapshot `snapshot` is compared with: the one before it in the
+ * timeline. A scenario or an incomplete snapshot is compared with the
+ * timeline snapshot that counts just before its month or date.
+ */
 export function previousOf(snapshot: Snapshot, snapshots: Snapshot[]): Snapshot | null {
-	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === snapshot.kind));
-	const at = sorted.findIndex((s) => s.path === snapshot.path);
-	return at > 0 ? sorted[at - 1] : null;
+	const others = timeline(snapshots.filter((s) => s.kind === snapshot.kind && s.path !== snapshot.path));
+	if (snapshot.status !== "scenario" && !snapshot.partial) {
+		const sorted = sortSnapshots([...others, snapshot]);
+		const at = sorted.findIndex((s) => s.path === snapshot.path);
+		return at > 0 ? sorted[at - 1] : null;
+	}
+	const before = others.filter((s) => s.at <= snapshot.at);
+	return before.length ? before[before.length - 1] : null;
 }
 
 // --- Totals ---
@@ -728,10 +759,11 @@ export interface MonthPoint {
 /**
  * One point per month, from the first snapshot's month to the last one's or
  * `until` (the current month), whichever is later. A snapshot counts until
- * the next one starts. At most `limit` months, the latest.
+ * the next one starts; scenarios and incomplete snapshots do not count. At
+ * most `limit` months, the latest.
  */
-export function budgetSeries(snapshots: Snapshot[], until: string, limit = 36): MonthPoint[] {
-	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === "budget" && s.at));
+export function budgetSeries(snapshots: Snapshot[], until: string, limit = 600): MonthPoint[] {
+	const sorted = timeline(snapshots.filter((s) => s.kind === "budget" && s.at));
 	if (!sorted.length) return [];
 	const last = sorted[sorted.length - 1].at;
 	const end = isMonth(until) && until > last ? until : last;
@@ -748,7 +780,7 @@ export function budgetSeries(snapshots: Snapshot[], until: string, limit = 36): 
 
 /** The budget snapshot that counts for `month`, or null before the first one. */
 export function effectiveBudget(snapshots: Snapshot[], month: string): Snapshot | null {
-	const sorted = sortSnapshots(snapshots.filter((s) => s.kind === "budget" && s.at && s.at <= month));
+	const sorted = timeline(snapshots.filter((s) => s.kind === "budget" && s.at && s.at <= month));
 	return sorted.length ? sorted[sorted.length - 1] : null;
 }
 
@@ -805,6 +837,143 @@ export function compareRows(snapshots: Snapshot[]): CompareRow[] {
 			row.cents[index] = line.cents;
 		}
 	return [...rows.values()];
+}
+
+// --- Balances of one position over time ---
+
+export interface BalancePoint {
+	/** `YYYY-MM-DD`. */
+	date: string;
+	cents: number;
+	note: string;
+	/** The note the balance comes from. */
+	path: string;
+}
+
+/** A note with the balances of one position on a row of dates: `finance: series`. */
+export interface BalanceSeries {
+	path: string;
+	key: string;
+	label: string;
+	type: PositionType;
+	group: string;
+	owner: string;
+	points: BalancePoint[];
+	problems: string[];
+}
+
+const SERIES_DATE = ["date", "datum", "day", "dag"];
+const SERIES_AMOUNT = ["amount", "balance", "bedrag", "saldo"];
+const SERIES_NOTE = ["note", "notes", "notitie", "toelichting"];
+
+export function isSeries(value: unknown): boolean {
+	return text(value).toLowerCase() === "series";
+}
+
+/**
+ * The balance series in a note, or null when the note is none: it needs
+ * `finance: series`. Its first table with a date and an amount column holds
+ * the balances; a month (`2024-03`) counts as its last day.
+ */
+export function toSeries(path: string, fm: Frontmatter, content: string): BalanceSeries | null {
+	if (!isSeries(fm.finance)) return null;
+	const base = path.split("/").pop()?.replace(/\.md$/i, "") ?? path;
+	const label = text(fm.name) || titleOf(content) || base;
+	const problems: string[] = [];
+	const points: BalancePoint[] = [];
+	const lines = content.split(/\r?\n/);
+	let found = false;
+	let fence: string | null = null;
+	for (let i = frontmatterLines(lines); i < lines.length - 1 && !found; i++) {
+		const mark = /^\s*(`{3,}|~{3,})/.exec(lines[i]);
+		if (mark) {
+			if (fence === null) fence = mark[1][0];
+			else if (fence === mark[1][0]) fence = null;
+			continue;
+		}
+		if (fence !== null) continue;
+		const headers = splitRow(lines[i]);
+		const divider = splitRow(lines[i + 1]);
+		if (!headers || !divider || !isDivider(divider)) continue;
+		const names = headers.map((h) => h.toLowerCase());
+		const dateAt = names.findIndex((h) => SERIES_DATE.includes(h));
+		const amountAt = names.findIndex((h) => SERIES_AMOUNT.includes(h));
+		const noteAt = names.findIndex((h) => SERIES_NOTE.includes(h));
+		if (dateAt === -1 || amountAt === -1) continue;
+		found = true;
+		for (let row = i + 2; row < lines.length; row++) {
+			const cells = splitRow(lines[row]);
+			if (!cells) break;
+			const raw = cells[dateAt] ?? "";
+			if (!raw && !(cells[amountAt] ?? "")) continue;
+			const date = isDate(raw) ? raw : isMonth(raw) ? lastDay(raw) : "";
+			const cents = parseAmount(cells[amountAt] ?? "");
+			if (!date || cents === null) {
+				problems.push(`The row "${raw || "no date"}" has no readable date or amount and is left out.`);
+				continue;
+			}
+			points.push({ date, cents, note: noteAt === -1 ? "" : (cells[noteAt] ?? ""), path });
+		}
+	}
+	if (!found) problems.push("This note has no table with a date and an amount yet.");
+	points.sort((a, b) => a.date.localeCompare(b.date));
+	return {
+		path,
+		key: slug(text(fm.key)) || slug(label) || "position",
+		label,
+		type: parseType(text(fm.type)) ?? "asset",
+		group: text(fm.group),
+		owner: text(fm.owner),
+		points,
+		problems,
+	};
+}
+
+/** The last day of `month` (`YYYY-MM`). */
+export function lastDay(month: string): string {
+	const [y, m] = month.split("-").map(Number);
+	return `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+}
+
+export interface PositionTrend {
+	key: string;
+	label: string;
+	type: PositionType;
+	group: string;
+	owner: string;
+	/** In time order, one per day. */
+	points: BalancePoint[];
+}
+
+/**
+ * Every position with its balances over time, by key: from the balance
+ * snapshots that say how it was (also the incomplete ones, never projections
+ * or scenarios) and from the balance series. On one day a snapshot's amount
+ * counts over a series'. The name, group and owner are those of the latest
+ * snapshot that has the position, else of its series.
+ */
+export function positionTrends(snapshots: Snapshot[], series: BalanceSeries[]): PositionTrend[] {
+	const trends = new Map<string, PositionTrend & { days: Map<string, BalancePoint>; named: boolean }>();
+	const get = (key: string, from: { label: string; type: PositionType; group: string; owner: string }) => {
+		let trend = trends.get(key);
+		if (!trend) {
+			trend = { key, label: from.label, type: from.type, group: from.group, owner: from.owner, points: [], days: new Map(), named: false };
+			trends.set(key, trend);
+		}
+		return trend;
+	};
+	for (const one of series) {
+		const trend = get(one.key, one);
+		for (const point of one.points) trend.days.set(point.date, point);
+	}
+	for (const snapshot of sortSnapshots(snapshots.filter((s) => s.kind === "balance" && s.status === "actual" && s.at)))
+		for (const line of snapshot.lines) {
+			const from = { label: line.label, type: line.type, group: line.category, owner: line.owner };
+			const trend = get(line.key, from);
+			Object.assign(trend, from, { named: true });
+			trend.days.set(snapshot.at, { date: snapshot.at, cents: line.cents, note: snapshot.name, path: snapshot.path });
+		}
+	return [...trends.values()].map(({ days, named: _named, ...trend }) => ({ ...trend, points: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) }));
 }
 
 // --- New snapshots ---

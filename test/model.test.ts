@@ -46,7 +46,7 @@ finance: budget
 `;
 
 const line = (key: string, cents: number, extra: Partial<Line> = {}): Line => ({ key, label: key, category: "Housing", type: "asset", owner: "", cents, note: "", cells: [], ...extra });
-const snap = (name: string, at: string, lines: Line[], extra: Partial<Snapshot> = {}): Snapshot => ({ path: `${name}.md`, kind: "budget", name, at, status: "actual", lines, problems: [], ...extra });
+const snap = (name: string, at: string, lines: Line[], extra: Partial<Snapshot> = {}): Snapshot => ({ path: `${name}.md`, kind: "budget", name, at, status: "actual", partial: false, lines, problems: [], ...extra });
 
 test("parseAmount reads what people type", () => {
 	assert.equal(parseAmount("1911.97"), 191197);
@@ -276,4 +276,41 @@ test("tables in the properties are skipped and a title in code is left alone", a
 	assert.deepEqual(parseLines(note).lines.map((l) => l.label), ["B"]);
 	assert.equal(withTitle(note, "New"), note.replace("# Old", "# New"));
 	assert.equal(kindInText(note), "budget");
+});
+
+test("scenarios and incomplete snapshots stay out of the timeline", async () => {
+	const { timeline, toSnapshot } = await import("../src/model.ts");
+	const a = snap("a", "2026-01", [line("rent", 100)]);
+	const what = snap("what-if", "2026-02", [line("rent", 500)], { status: "scenario" });
+	const half = snap("half", "2026-03", [line("rent", 50)], { partial: true });
+	const b = snap("b", "2026-04", [line("rent", 120)]);
+	const all = [a, what, half, b];
+	assert.deepEqual(timeline(all).map((s) => s.name), ["a", "b"]);
+	assert.deepEqual(budgetSeries(all, "2026-04").map((p) => p.snapshot.name), ["a", "a", "a", "b"]);
+	assert.equal(effectiveBudget(all, "2026-03")?.name, "a");
+	assert.equal(previousOf(b, all)?.name, "a");
+	assert.equal(previousOf(what, all)?.name, "a");
+	assert.equal(previousOf(half, all)?.name, "a");
+	assert.equal(previousOf(a, all), null);
+	const read = toSnapshot("x.md", { finance: "budget", period: "2026-05", status: "Scenario", partial: "true" }, "| Line | Amount |\n| --- | --- |\n| A | 1 |\n");
+	assert.equal(read?.status, "scenario");
+	assert.equal(read?.partial, true);
+	assert.equal(toSnapshot("x.md", { finance: "budget", period: "2026-05" }, "")?.partial, false);
+});
+
+test("a balance series is read from a note and joins the snapshots per position", async () => {
+	const { toSeries, positionTrends } = await import("../src/model.ts");
+	const note = "---\nfinance: series\n---\n# Student loan\n\n| Date | Amount | Note |\n| --- | ---: | --- |\n| 2024-03 | 21.000,00 | statement |\n| 2024-01-15 | 22000 |  |\n| soon | 5 |  |\n| 2025-06-30 | 19000 |  |\n";
+	const series = toSeries("loan.md", { finance: "series", key: "Student Loan", type: "debt", group: "Loans", owner: "Sam" }, note);
+	assert.ok(series);
+	assert.equal(series.key, "student-loan");
+	assert.equal(series.type, "debt");
+	assert.deepEqual(series.points.map((p) => [p.date, p.cents]), [["2024-01-15", 2200000], ["2024-03-31", 2100000], ["2025-06-30", 1900000]]);
+	assert.equal(series.problems.length, 1);
+	assert.equal(toSeries("x.md", { finance: "budget" }, note), null);
+	const bal = (name: string, at: string, cents: number, extra: Partial<Snapshot> = {}) => snap(name, at, [line("student-loan", cents, { label: "Loan Sam", type: "debt", category: "Debts" })], { kind: "balance", ...extra });
+	const trends = positionTrends([bal("june", "2025-06-30", 1890000), bal("half", "2025-09-01", 1850000, { partial: true }), bal("plan", "2026-01-01", 1, { status: "projection" }), bal("what", "2026-02-01", 2, { status: "scenario" })], [series]);
+	assert.equal(trends.length, 1);
+	assert.equal(trends[0].label, "Loan Sam");
+	assert.deepEqual(trends[0].points.map((p) => [p.date, p.cents]), [["2024-01-15", 2200000], ["2024-03-31", 2100000], ["2025-06-30", 1890000], ["2025-09-01", 1850000]]);
 });

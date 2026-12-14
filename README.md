@@ -6,9 +6,9 @@
 
 ## See it
 
-![Snapshots side by side with the Children category opened, with the change from one snapshot to the next under each amount](docs/images/side-by-side.png)
+![Snapshots side by side with a scenario as the last column and the Children category opened, with the change from one snapshot to the next under each amount](docs/images/side-by-side.png)
 
-*Put snapshots side by side and open a category to see which line moved.*
+*Put snapshots side by side, add a what-if scenario and open a category to see which line moved.*
 
 <table>
 <tr>
@@ -20,6 +20,10 @@
 <td><em>Follow what you own and owe over time.</em></td>
 </tr>
 </table>
+
+![The balance of the mortgage over time on the assets and debts dashboard, with a chip per position](docs/images/per-position.png)
+
+*Follow one account or loan through every balance you ever noted.*
 
 All figures in the screenshots are invented.
 

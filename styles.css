@@ -45,6 +45,7 @@
 
 .fm-tabs,
 .fm-screens,
+.fm-shelves,
 .fm-toolbar {
 	display: flex;
 	align-items: center;
@@ -753,4 +754,37 @@ textarea.fm-setting-area {
 	.fm-change-from {
 		display: none;
 	}
+}
+
+/* Kinds of snapshot, positions and what is put next to the timeline */
+
+.fm-shelves {
+	margin-bottom: var(--size-4-3);
+}
+
+.fm-positions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	max-height: 14em;
+	overflow-y: auto;
+	margin-bottom: var(--size-4-4);
+}
+
+.fm-position-head,
+.fm-position-sum,
+.fm-extra {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--size-4-2);
+	margin-bottom: var(--size-4-2);
+}
+
+.fm-position-name {
+	font-weight: var(--font-semibold);
+}
+
+.fm-extra {
+	align-items: center;
 }
