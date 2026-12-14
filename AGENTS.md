@@ -1,0 +1,12 @@
+# Agent notes
+
+- Obsidian plugin in TypeScript, bundled with esbuild into `main.js` (not tracked).
+- The one check: `./scripts/check.sh` (shared `check-obsidian.sh`: manifest, versions, build, `node --test`, official lint). The pre-push hook runs it too.
+- Domain rules live in `src/model.ts`, `src/events.ts` and `src/config.ts`, free of Obsidian, and are tested in `test/`. A snapshot is one note with a `finance` property (`budget` or `balance`); its table of lines is the truth and the totals in the properties are derived from it. Amounts are whole cents in code and plain numbers such as `1911.97` in a note.
+- A write replaces only the table and the total properties; the rest of the note stays byte for byte. The Activity section stays the last section of a note.
+- In a vault with a Bubble Vault profile a new snapshot is an event package; the name is then the note's title, never a `name` property (Bubble Vault flags a `name` that repeats the title).
+- No network access, no telemetry.
+- Never commit real financial data: tests, screenshots and examples use an invented household.
+- UI text in English, sentence case. Colours come from the theme (`--color-*`, `--text-*`), never fixed values.
+- Work goes Issue → branch → pull request with a green check → merge. Releases follow `RELEASING.md`.
+- GitHub Actions is unavailable on this account, so there are no workflows. CI: push the branch and run `./scripts/ci-local.sh`, which reports the status `ci/local`. Releases: `./scripts/release-local.sh <version>`, only on the maintainer's instruction.

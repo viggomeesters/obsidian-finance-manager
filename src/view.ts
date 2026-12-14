@@ -1,0 +1,674 @@
+import { ItemView, Menu, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { colourClass, legend, lineChart, stackedBars, tipRow, type Bar, type LinePoint } from "./charts.ts";
+import { LineModal, NewSnapshotModal } from "./modals.ts";
+import {
+	atLabel,
+	balanceTotals,
+	budgetSeries,
+	budgetTotals,
+	byCategory,
+	categoryOrder,
+	compareRows,
+	dateKey,
+	diffLines,
+	effectiveBudget,
+	KIND_INFO,
+	parseAmount,
+	storeAmount,
+	parseKind,
+	previousOf,
+	roleOf,
+	shortMonth,
+	sortSnapshots,
+	type CompareRow,
+	type Kind,
+	type Line,
+	type PositionType,
+	type Role,
+	type Snapshot,
+} from "./model.ts";
+import type FinanceManager from "./main.ts";
+
+export const FINANCE_VIEW = "finance-manager-cockpit";
+
+type Screen = "dashboard" | "snapshots";
+
+const SCREEN_INFO: Record<Screen, { label: string; icon: string }> = {
+	dashboard: { label: "Dashboard", icon: "chart-column" },
+	snapshots: { label: "Snapshots", icon: "list" },
+};
+
+const ROLE_LABEL: Record<Role, string> = { income: "Income", expense: "Fixed costs", savings: "Savings", living: "Living budget" };
+const TYPE_LABEL: Record<PositionType, string> = { asset: "Assets", debt: "Debts" };
+
+/** How many snapshots stand side by side. */
+const COMPARE = 6;
+
+interface State {
+	kind: Kind;
+	screen: Screen;
+	selected: Partial<Record<Kind, string>>;
+}
+
+/** Whether more of something is good, bad or neither. */
+type Sense = "up" | "down" | null;
+
+/** Draws the cockpit into `root` and redraws it when a snapshot changes. */
+export class Cockpit {
+	state: State = { kind: "budget", screen: "dashboard", selected: {} };
+	/** Rows opened in the side-by-side table. */
+	private open = new Set<string>();
+	private unsubscribe: (() => void) | null = null;
+
+	constructor(
+		private readonly plugin: FinanceManager,
+		private readonly root: HTMLElement,
+		private readonly saveLayout: () => void,
+	) {}
+
+	start(): void {
+		this.unsubscribe = this.plugin.onChange(() => this.render());
+		this.render();
+	}
+
+	stop(): void {
+		this.unsubscribe?.();
+		this.unsubscribe = null;
+	}
+
+	private set(change: Partial<State>): void {
+		Object.assign(this.state, change);
+		this.render();
+		this.saveLayout();
+	}
+
+	private select(snapshot: Snapshot): void {
+		this.set({ kind: snapshot.kind, screen: "snapshots", selected: { ...this.state.selected, [snapshot.kind]: snapshot.path } });
+	}
+
+	/** True while the old screen is removed: a field that loses focus then is not saved. */
+	private drawing = false;
+
+	render(): void {
+		const root = this.root;
+		// An amount being typed survives a redraw: its field, text and cursor come back.
+		const active = root.querySelector<HTMLInputElement>("input[data-focus]:focus");
+		const typing = active ? { id: active.dataset.focus, value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
+		const scroll = root.scrollTop;
+		this.drawing = true;
+		root.empty();
+		this.drawing = false;
+		root.addClass("fm-cockpit");
+		this.header(root);
+		const body = root.createDiv({ cls: "fm-body" });
+		const snapshots = this.plugin.snapshots(this.state.kind);
+		if (!this.plugin.ready) body.createDiv({ cls: "fm-empty", text: "Reading your snapshots…" });
+		else if (!snapshots.length) this.empty(body);
+		else if (this.state.screen === "snapshots") this.snapshotScreen(body, snapshots);
+		else if (this.state.kind === "budget") this.budgetDashboard(body, snapshots);
+		else this.balanceDashboard(body, snapshots);
+		root.scrollTop = scroll;
+		if (typing) {
+			const input = [...root.querySelectorAll<HTMLInputElement>("input[data-focus]")].find((i) => i.dataset.focus === typing.id);
+			if (input) {
+				input.value = typing.value;
+				input.focus();
+				input.setSelectionRange(typing.start, typing.end);
+			}
+		}
+	}
+
+	// --- Header ---
+
+	private header(root: HTMLElement): void {
+		const header = root.createDiv({ cls: "fm-header" });
+		const tabs = header.createDiv({ cls: "fm-tabs", attr: { role: "tablist", "aria-label": "Overview" } });
+		for (const kind of ["budget", "balance"] as Kind[]) {
+			const info = KIND_INFO[kind];
+			const active = kind === this.state.kind;
+			const tab = tabs.createEl("button", { cls: ["fm-tab", active ? "is-active" : ""], attr: { role: "tab", "aria-selected": String(active), type: "button" } });
+			setIcon(tab.createSpan({ cls: "fm-tab-icon" }), info.icon);
+			tab.createSpan({ text: info.label });
+			tab.createSpan({ cls: "fm-count", text: String(this.plugin.snapshots(kind).length) });
+			tab.addEventListener("click", () => this.set({ kind }));
+		}
+		const bar = header.createDiv({ cls: "fm-toolbar" });
+		const screens = bar.createDiv({ cls: "fm-screens", attr: { role: "group", "aria-label": "View" } });
+		for (const screen of ["dashboard", "snapshots"] as Screen[]) {
+			const active = screen === this.state.screen;
+			const button = screens.createEl("button", { cls: ["fm-screen", active ? "is-active" : ""], attr: { "aria-pressed": String(active), type: "button" } });
+			setIcon(button.createSpan(), SCREEN_INFO[screen].icon);
+			button.createSpan({ text: SCREEN_INFO[screen].label });
+			button.addEventListener("click", () => this.set({ screen }));
+		}
+		const add = bar.createEl("button", { cls: "fm-add mod-cta", attr: { type: "button" } });
+		setIcon(add.createSpan(), "plus");
+		add.createSpan({ text: "New snapshot" });
+		add.addEventListener("click", () => this.newSnapshot(this.selected(this.plugin.snapshots(this.state.kind))));
+	}
+
+	private newSnapshot(from: Snapshot | null): void {
+		const kind = this.state.kind;
+		new NewSnapshotModal(this.plugin.app, this.plugin, kind, from, false, (path) => this.set({ screen: "snapshots", selected: { ...this.state.selected, [kind]: path } })).open();
+	}
+
+	private empty(body: HTMLElement): void {
+		const el = body.createDiv({ cls: "fm-empty" });
+		const budget = this.state.kind === "budget";
+		el.createDiv({ cls: "fm-empty-title", text: budget ? "No budget snapshot yet" : "No assets and debts snapshot yet" });
+		el.createDiv({
+			text: budget
+				? "A snapshot is your monthly budget as it stands from a certain month: income, fixed costs, savings and what is left for living. Make one now and another when something changes."
+				: "A snapshot is what you own and owe on one day: savings, investments, your home, a mortgage, a loan. Make one now and another in a few months to see the trend.",
+		});
+		const button = el.createEl("button", { cls: "mod-cta", text: "Create the first snapshot", attr: { type: "button" } });
+		button.addEventListener("click", () => this.newSnapshot(null));
+	}
+
+	// --- Shared pieces ---
+
+	private section(parent: HTMLElement, title: string, hint?: string): HTMLElement {
+		const section = parent.createDiv({ cls: "fm-section" });
+		const head = section.createDiv({ cls: "fm-section-head" });
+		head.createEl("h3", { text: title });
+		if (hint) head.createSpan({ cls: "fm-muted", text: hint });
+		return section;
+	}
+
+	private card(parent: HTMLElement, label: string, cents: number, delta: number | null, sense: Sense, sub?: string): void {
+		const card = parent.createDiv({ cls: "fm-card" });
+		card.createDiv({ cls: "fm-card-label", text: label });
+		card.createDiv({ cls: "fm-card-value", text: this.plugin.money(cents) });
+		if (delta !== null && delta !== 0) this.deltaEl(card.createDiv({ cls: "fm-card-delta" }), delta, sense);
+		else if (delta === 0) card.createDiv({ cls: "fm-card-delta fm-muted", text: "No change" });
+		if (sub) card.createDiv({ cls: "fm-card-sub fm-muted", text: sub });
+	}
+
+	/** `▲ +€ 150,00`, coloured only where more or less has a meaning. */
+	private deltaEl(parent: HTMLElement, delta: number, sense: Sense): HTMLElement {
+		const good = sense === null ? null : (delta > 0) === (sense === "up");
+		const el = parent.createSpan({ cls: ["fm-delta", good === null ? "" : good ? "is-good" : "is-bad"] });
+		el.createSpan({ cls: "fm-delta-arrow", text: delta > 0 ? "▲" : "▼" });
+		el.createSpan({ text: this.plugin.delta(delta) });
+		return el;
+	}
+
+	private badge(parent: HTMLElement, snapshot: Snapshot): void {
+		if (snapshot.status === "projection") parent.createSpan({ cls: "fm-badge", text: "Projection" });
+	}
+
+	/** `Second child · from February 2027`; only the time when the name says the same. */
+	private nameAndTime(snapshot: Snapshot, time: string): string {
+		const same = snapshot.name.toLowerCase() === atLabel(snapshot.at, this.plugin.locale).toLowerCase();
+		return same ? time.charAt(0).toUpperCase() + time.slice(1) : `${snapshot.name} · ${time}`;
+	}
+
+	/** The selected snapshot of the current kind: the chosen one, else the one that counts today, else the latest. */
+	private selected(snapshots: Snapshot[]): Snapshot | null {
+		if (!snapshots.length) return null;
+		const chosen = snapshots.find((s) => s.path === this.state.selected[this.state.kind]);
+		if (chosen) return chosen;
+		return this.current(snapshots);
+	}
+
+	/** The snapshot that counts today, else the first one ahead. */
+	private current(snapshots: Snapshot[]): Snapshot {
+		const today = dateKey(new Date());
+		const at = snapshots[0].kind === "budget" ? today.slice(0, 7) : today;
+		const past = snapshots.filter((s) => s.at <= at);
+		return past.length ? past[past.length - 1] : snapshots[0];
+	}
+
+	/** The colour of a budget category: its place among the expense categories; savings share one colour. */
+	private categoryColour(category: string): string {
+		if (roleOf(category, this.plugin.settings.categories) === "savings") return "fm-c-savings";
+		const rules = this.plugin.settings.categories.filter((r) => r.role === "expense");
+		return colourClass(rules.findIndex((r) => r.name.toLowerCase() === category.trim().toLowerCase()));
+	}
+
+	// --- Budget dashboard ---
+
+	private budgetDashboard(body: HTMLElement, snapshots: Snapshot[]): void {
+		const rules = this.plugin.settings.categories;
+		const month = dateKey(new Date()).slice(0, 7);
+		const now = effectiveBudget(snapshots, month) ?? snapshots[0];
+		const before = previousOf(now, snapshots);
+		const totals = budgetTotals(now.lines, rules);
+		const old = before ? budgetTotals(before.lines, rules) : null;
+
+		const head = this.section(body, now.at <= month ? "This month" : "Coming up", this.nameAndTime(now, `from ${atLabel(now.at, this.plugin.locale)}`));
+		this.badge(head.querySelector(".fm-section-head") ?? head, now);
+		const cards = head.createDiv({ cls: "fm-cards" });
+		const versus = before ? `Compared with ${before.name}` : undefined;
+		this.card(cards, "Income", totals.income, old ? totals.income - old.income : null, "up", versus);
+		this.card(cards, "Fixed costs", totals.expenses, old ? totals.expenses - old.expenses : null, "down");
+		this.card(cards, "Savings", totals.savings, old ? totals.savings - old.savings : null, "up");
+		this.card(cards, "Free for living", totals.free, old ? totals.free - old.free : null, "up", "Income minus fixed costs and savings");
+		if (totals.living > 0) this.card(cards, "Left after living budget", totals.left, old ? totals.left - old.left : null, "up", `Living budget ${this.plugin.money(totals.living)}`);
+
+		const series = budgetSeries(snapshots, month);
+		if (series.length > 1) {
+			const section = this.section(body, "Where the money goes", "Per month; a snapshot counts until the next one starts");
+			const spending = (lines: Line[]) => lines.filter((l) => ["expense", "savings"].includes(roleOf(l.category, rules)));
+			const order = categoryOrder(series.flatMap((p) => spending(p.snapshot.lines).map((l) => l.category)), rules);
+			const every = series.length > 18 ? 3 : series.length > 9 ? 2 : 1;
+			const bars: Bar[] = series.map((point, index) => {
+				const t = budgetTotals(point.snapshot.lines, rules);
+				const groups = byCategory(spending(point.snapshot.lines), order);
+				return {
+					tick: index % every === 0 ? shortMonth(point.month, index === 0 || point.month.endsWith("-01"), this.plugin.locale) : "",
+					marker: t.income,
+					light: point.snapshot.status === "projection",
+					segments: groups.map((g) => ({ label: g.category, cents: g.cents, colour: this.categoryColour(g.category) })),
+					tip: (el) => {
+						el.createDiv({ cls: "fm-tip-title", text: atLabel(point.month, this.plugin.locale) });
+						el.createDiv({ cls: "fm-muted", text: `${point.snapshot.name}${point.snapshot.status === "projection" ? " · projection" : ""}` });
+						tipRow(el, "Income", this.plugin.money(t.income), "fm-c-income is-line");
+						for (const g of [...groups].reverse()) tipRow(el, g.category, this.plugin.money(g.cents), this.categoryColour(g.category));
+						tipRow(el, "Free for living", this.plugin.money(t.free));
+					},
+				};
+			});
+			stackedBars(section, bars, (cents) => this.plugin.money(cents, true), "Fixed costs and savings per month by category, with the income as a line");
+			legend(section, [
+				...order.map((c) => ({ label: c, colour: this.categoryColour(c) })),
+				{ label: "Income", colour: "fm-c-income", shape: "line" as const },
+				...(series.some((p) => p.snapshot.status === "projection") ? [{ label: "Projection", colour: "fm-c-other", shape: "light" as const }] : []),
+			]);
+		}
+		this.compare(body, snapshots);
+		this.changes(body, snapshots);
+	}
+
+	// --- Balance dashboard ---
+
+	private balanceDashboard(body: HTMLElement, snapshots: Snapshot[]): void {
+		const now = this.current(snapshots);
+		const before = previousOf(now, snapshots);
+		const totals = balanceTotals(now.lines);
+		const old = before ? balanceTotals(before.lines) : null;
+		const head = this.section(body, "Where you stand", this.nameAndTime(now, atLabel(now.at, this.plugin.locale)));
+		this.badge(head.querySelector(".fm-section-head") ?? head, now);
+		const cards = head.createDiv({ cls: "fm-cards" });
+		this.card(cards, "Net worth", totals.net, old ? totals.net - old.net : null, "up", before ? `Compared with ${before.name}` : undefined);
+		this.card(cards, "Assets", totals.assets, old ? totals.assets - old.assets : null, "up");
+		this.card(cards, "Debts", totals.debts, old ? totals.debts - old.debts : null, "down");
+
+		const dated = snapshots.filter((s) => s.at);
+		if (dated.length > 1) {
+			const section = this.section(body, "Over time");
+			const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
+			const points: LinePoint[] = dated.map((s) => {
+				const t = balanceTotals(s.lines);
+				return {
+					x: day(s.at),
+					tick: shortMonth(s.at.slice(0, 7), true, this.plugin.locale),
+					values: [t.net, t.assets, t.debts],
+					light: s.status === "projection",
+					tip: (el) => {
+						el.createDiv({ cls: "fm-tip-title", text: s.name });
+						el.createDiv({ cls: "fm-muted", text: `${atLabel(s.at, this.plugin.locale)}${s.status === "projection" ? " · projection" : ""}` });
+						tipRow(el, "Net worth", this.plugin.money(t.net), "fm-c-net");
+						tipRow(el, "Assets", this.plugin.money(t.assets), "fm-c0");
+						tipRow(el, "Debts", this.plugin.money(t.debts), "fm-c1");
+					},
+				};
+			});
+			const lines = [
+				{ label: "Net worth", colour: "fm-c-net" },
+				{ label: "Assets", colour: "fm-c0" },
+				{ label: "Debts", colour: "fm-c1" },
+			];
+			lineChart(section, points, lines, (cents) => this.plugin.money(cents, true), "Net worth, assets and debts per snapshot");
+			legend(section, [...lines.map((l) => ({ ...l, shape: "line" as const })), ...(dated.some((s) => s.status === "projection") ? [{ label: "Open dot: projection", colour: "fm-c-other", shape: "light" as const }] : [])]);
+		}
+		this.compare(body, snapshots);
+		this.changes(body, snapshots);
+	}
+
+	// --- Side by side ---
+
+	private compare(body: HTMLElement, all: Snapshot[]): void {
+		const snapshots = all.slice(-COMPARE);
+		const kind = this.state.kind;
+		const rules = this.plugin.settings.categories;
+		const section = this.section(body, "Side by side", all.length > COMPARE ? `The latest ${COMPARE} of ${all.length} snapshots. Click a row to open it.` : "Click a row to open it.");
+		const table = section.createDiv({ cls: "fm-table-wrap" }).createEl("table", { cls: "fm-table" });
+		const headRow = table.createEl("thead").createEl("tr");
+		headRow.createEl("th", { text: "" });
+		for (const snapshot of snapshots) {
+			const th = headRow.createEl("th", { cls: "fm-num" });
+			const link = th.createEl("button", { cls: "fm-link", text: snapshot.name, attr: { type: "button", "aria-label": `Open snapshot ${snapshot.name}` } });
+			link.addEventListener("click", () => this.select(snapshot));
+			const sub = th.createDiv({ cls: "fm-muted fm-th-sub", text: snapshot.at ? (kind === "budget" ? shortMonth(snapshot.at, true, this.plugin.locale) : snapshot.at) : "No date" });
+			if (snapshot.status === "projection") sub.appendText(" · projection");
+		}
+		const tbody = table.createEl("tbody");
+		const cells = (tr: HTMLElement, values: (number | null)[], sense: Sense) => {
+			for (const [index, value] of values.entries()) {
+				const td = tr.createEl("td", { cls: "fm-num" });
+				if (value === null) {
+					td.createSpan({ cls: "fm-muted", text: "–" });
+					continue;
+				}
+				td.createDiv({ text: this.plugin.money(value) });
+				const before = index > 0 ? (values[index - 1] ?? 0) : null;
+				if (before !== null && value !== before) this.deltaEl(td.createDiv({ cls: "fm-cell-delta" }), value - before, sense);
+			}
+		};
+		const total = (label: string, values: number[], sense: Sense) => {
+			const tr = tbody.createEl("tr", { cls: "fm-row-total" });
+			tr.createEl("th", { text: label, attr: { scope: "row" } });
+			cells(tr, values, sense);
+		};
+		const group = (id: string, label: string, rows: CompareRow[], sense: Sense, colour?: string) => {
+			const open = this.open.has(id);
+			const tr = tbody.createEl("tr", { cls: "fm-row-group" });
+			const th = tr.createEl("th", { attr: { scope: "row" } });
+			const toggle = th.createEl("button", { cls: "fm-toggle", attr: { type: "button", "aria-expanded": String(open) } });
+			setIcon(toggle.createSpan({ cls: "fm-toggle-icon" }), open ? "chevron-down" : "chevron-right");
+			if (colour) toggle.createSpan({ cls: ["fm-swatch", colour] });
+			toggle.createSpan({ text: label });
+			toggle.createSpan({ cls: "fm-count", text: String(rows.length) });
+			const flip = () => {
+				if (open) this.open.delete(id);
+				else this.open.add(id);
+				this.render();
+			};
+			tr.addEventListener("click", flip);
+			toggle.addEventListener("click", (event) => {
+				event.stopPropagation();
+				flip();
+			});
+			cells(tr, snapshots.map((_, i) => (rows.some((r) => r.cents[i] !== null) ? rows.reduce((sum, r) => sum + (r.cents[i] ?? 0), 0) : null)), sense);
+			if (!open) return;
+			for (const row of rows) {
+				const line = tbody.createEl("tr", { cls: "fm-row-line" });
+				line.createEl("th", { text: row.label, attr: { scope: "row" } });
+				cells(line, row.cents, sense);
+			}
+		};
+		const rows = compareRows(snapshots);
+		if (kind === "budget") {
+			const totals = snapshots.map((s) => budgetTotals(s.lines, rules));
+			total("Income", totals.map((t) => t.income), "up");
+			total("Fixed costs", totals.map((t) => t.expenses), "down");
+			total("Savings", totals.map((t) => t.savings), "up");
+			total("Free for living", totals.map((t) => t.free), "up");
+			const categories = categoryOrder(rows.map((r) => r.category), rules);
+			if (rows.some((r) => !r.category)) categories.push("");
+			for (const category of categories) {
+				const role = roleOf(category, rules);
+				const mine = rows.filter((r) => r.category.toLowerCase() === category.toLowerCase());
+				group(`budget:${category.toLowerCase()}`, category || "No category", mine, role === "expense" ? "down" : role === "living" ? null : "up", role === "income" || role === "living" ? undefined : this.categoryColour(category));
+			}
+		} else {
+			const totals = snapshots.map((s) => balanceTotals(s.lines));
+			total("Net worth", totals.map((t) => t.net), "up");
+			for (const type of ["asset", "debt"] as PositionType[]) {
+				total(TYPE_LABEL[type], totals.map((t) => (type === "asset" ? t.assets : t.debts)), type === "asset" ? "up" : "down");
+				const typed = rows.filter((r) => r.type === type);
+				for (const name of categoryOrder(typed.map((r) => r.category), []))
+					group(`balance:${type}:${name.toLowerCase()}`, name, typed.filter((r) => r.category.toLowerCase() === name.toLowerCase()), type === "asset" ? "up" : "down");
+				const loose = typed.filter((r) => !r.category);
+				if (loose.length) group(`balance:${type}:`, "No group", loose, type === "asset" ? "up" : "down");
+			}
+		}
+	}
+
+	// --- Changes ---
+
+	private changes(body: HTMLElement, all: Snapshot[]): void {
+		if (all.length < 2) return;
+		const rules = this.plugin.settings.categories;
+		const section = this.section(body, "What changed", "From one snapshot to the next, largest first");
+		const steps = all.slice(-4);
+		for (let i = steps.length - 1; i > 0; i--) {
+			const after = steps[i];
+			const before = steps[i - 1];
+			const changes = diffLines(before.lines, after.lines);
+			const block = section.createDiv({ cls: "fm-change-block" });
+			const title = block.createDiv({ cls: "fm-change-title" });
+			title.createSpan({ text: `${after.name} ` });
+			title.createSpan({ cls: "fm-muted", text: `compared with ${before.name}` });
+			if (!changes.length) {
+				block.createDiv({ cls: "fm-muted", text: "The same lines and amounts." });
+				continue;
+			}
+			const list = block.createDiv({ cls: "fm-changes" });
+			for (const change of changes.slice(0, 8)) {
+				const row = list.createDiv({ cls: "fm-change" });
+				const name = row.createDiv({ cls: "fm-change-name" });
+				name.createSpan({ text: change.label });
+				name.createSpan({ cls: "fm-muted", text: change.before === null ? " · new" : change.after === null ? " · gone" : "" });
+				row.createDiv({ cls: "fm-muted fm-change-from", text: change.before === null || change.after === null ? "" : `${this.plugin.money(change.before)} → ${this.plugin.money(change.after)}` });
+				let sense: Sense = null;
+				if (this.state.kind === "budget") {
+					const role = roleOf(change.category, rules);
+					sense = role === "expense" ? "down" : role === "living" ? null : "up";
+				} else sense = (after.lines.find((l) => l.key === change.key) ?? before.lines.find((l) => l.key === change.key))?.type === "debt" ? "down" : "up";
+				this.deltaEl(row.createDiv({ cls: "fm-change-delta" }), change.delta, sense);
+			}
+			if (changes.length > 8) block.createDiv({ cls: "fm-muted", text: `And ${changes.length - 8} smaller ${changes.length - 8 === 1 ? "change" : "changes"}.` });
+		}
+	}
+
+	// --- Snapshots ---
+
+	private snapshotScreen(body: HTMLElement, snapshots: Snapshot[]): void {
+		const selected = this.selected(snapshots);
+		if (!selected) return;
+		const kind = selected.kind;
+		const rules = this.plugin.settings.categories;
+		const picker = body.createDiv({ cls: "fm-picker", attr: { role: "tablist", "aria-label": "Snapshot" } });
+		for (const snapshot of [...snapshots].reverse()) {
+			const active = snapshot.path === selected.path;
+			const chip = picker.createEl("button", { cls: ["fm-pick", active ? "is-active" : ""], attr: { role: "tab", "aria-selected": String(active), type: "button" } });
+			chip.createDiv({ cls: "fm-pick-name", text: snapshot.name });
+			const sub = chip.createDiv({ cls: "fm-pick-sub", text: snapshot.at ? (kind === "budget" ? `From ${shortMonth(snapshot.at, true, this.plugin.locale)}` : atLabel(snapshot.at, this.plugin.locale)) : "No date" });
+			if (snapshot.status === "projection") sub.appendText(" · projection");
+			chip.addEventListener("click", () => this.select(snapshot));
+		}
+		const chosen = picker.querySelector<HTMLElement>(".is-active");
+		if (chosen) picker.scrollLeft = chosen.offsetLeft - picker.offsetLeft - (picker.clientWidth - chosen.offsetWidth) / 2;
+
+		const panel = body.createDiv({ cls: "fm-section" });
+		const head = panel.createDiv({ cls: "fm-snapshot-head" });
+		const title = head.createDiv({ cls: "fm-snapshot-title" });
+		title.createEl("h3", { text: selected.name });
+		this.badge(title, selected);
+		const next = sortSnapshots(snapshots).find((s) => s.at > selected.at);
+		const period =
+			kind === "budget"
+				? selected.at
+					? `Counts from ${atLabel(selected.at, this.plugin.locale)}${next ? ` until ${next.name} starts in ${atLabel(next.at, this.plugin.locale)}` : ""}`
+					: "No first month yet"
+				: selected.at
+					? `Balances on ${atLabel(selected.at, this.plugin.locale)}`
+					: "No date yet";
+		title.createDiv({ cls: "fm-muted", text: period });
+		const actions = head.createDiv({ cls: "fm-actions" });
+		const action = (label: string, icon: string, run: () => void) => {
+			const button = actions.createEl("button", { cls: "fm-chip", attr: { type: "button" } });
+			setIcon(button.createSpan(), icon);
+			button.createSpan({ text: label });
+			button.addEventListener("click", run);
+		};
+		action("Edit", "pencil", () => new NewSnapshotModal(this.plugin.app, this.plugin, kind, selected, true).open());
+		action("Copy to new", "copy-plus", () => this.newSnapshot(selected));
+		action("Open note", "file-text", () => void this.plugin.openNote(selected.path));
+
+		if (selected.problems.length) {
+			const problems = panel.createDiv({ cls: "fm-problems" });
+			for (const problem of selected.problems) problems.createDiv({ text: problem });
+		}
+
+		const before = previousOf(selected, snapshots);
+		const cards = panel.createDiv({ cls: "fm-cards is-compact" });
+		if (kind === "budget") {
+			const t = budgetTotals(selected.lines, rules);
+			const o = before ? budgetTotals(before.lines, rules) : null;
+			this.card(cards, "Income", t.income, o ? t.income - o.income : null, "up");
+			this.card(cards, "Fixed costs", t.expenses, o ? t.expenses - o.expenses : null, "down");
+			this.card(cards, "Savings", t.savings, o ? t.savings - o.savings : null, "up");
+			this.card(cards, "Free for living", t.free, o ? t.free - o.free : null, "up");
+		} else {
+			const t = balanceTotals(selected.lines);
+			const o = before ? balanceTotals(before.lines) : null;
+			this.card(cards, "Net worth", t.net, o ? t.net - o.net : null, "up");
+			this.card(cards, "Assets", t.assets, o ? t.assets - o.assets : null, "up");
+			this.card(cards, "Debts", t.debts, o ? t.debts - o.debts : null, "down");
+		}
+		if (before) panel.createDiv({ cls: "fm-muted fm-versus", text: `Changes are compared with ${before.name}.` });
+
+		const old = new Map((before?.lines ?? []).map((l) => [l.key, l]));
+		const lines = panel.createDiv({ cls: "fm-lines" });
+		const groupEl = (label: string, sub: string, cents: number, preset: { category?: string; type?: PositionType }, items: Line[], sense: Sense, colour?: string) => {
+			const group = lines.createDiv({ cls: "fm-group" });
+			const top = group.createDiv({ cls: "fm-group-head" });
+			const name = top.createDiv({ cls: "fm-group-name" });
+			if (colour) name.createSpan({ cls: ["fm-swatch", colour] });
+			name.createSpan({ text: label });
+			if (sub) name.createSpan({ cls: "fm-muted", text: sub });
+			top.createDiv({ cls: "fm-group-sum", text: this.plugin.money(cents) });
+			const add = top.createEl("button", { cls: "fm-icon-button", attr: { type: "button", "aria-label": `Add a ${KIND_INFO[kind].line.toLowerCase()} to ${label}` } });
+			setIcon(add, "plus");
+			add.addEventListener("click", () => new LineModal(this.plugin.app, this.plugin, selected, null, preset).open());
+			for (const line of items) this.lineRow(group, selected, line, old.get(line.key) ?? null, !!before, sense);
+		};
+		if (kind === "budget") {
+			for (const g of byCategory(selected.lines, categoryOrder(selected.lines.map((l) => l.category), rules))) {
+				const role = roleOf(g.category, rules);
+				groupEl(g.category || "No category", ROLE_LABEL[role].toLowerCase() === g.category.toLowerCase() ? "" : ROLE_LABEL[role], g.cents, { category: g.category }, g.lines, role === "expense" ? "down" : role === "living" ? null : "up", role === "income" || role === "living" ? undefined : this.categoryColour(g.category));
+			}
+		} else {
+			for (const type of ["asset", "debt"] as PositionType[]) {
+				const typed = selected.lines.filter((l) => l.type === type);
+				for (const g of byCategory(typed, categoryOrder(typed.map((l) => l.category), []))) groupEl(g.category || "No group", TYPE_LABEL[type], g.cents, { category: g.category, type }, g.lines, type === "asset" ? "up" : "down");
+			}
+		}
+		const gone = [...old.values()].filter((l) => !selected.lines.some((n) => n.key === l.key));
+		if (gone.length) panel.createDiv({ cls: "fm-muted fm-gone", text: `No longer here: ${gone.map((l) => `${l.label} (${this.plugin.money(l.cents)})`).join(", ")}.` });
+		const add = panel.createEl("button", { cls: "fm-chip fm-add-line", attr: { type: "button" } });
+		setIcon(add.createSpan(), "plus");
+		add.createSpan({ text: `Add ${KIND_INFO[kind].line.toLowerCase()}` });
+		add.addEventListener("click", () => new LineModal(this.plugin.app, this.plugin, selected, null).open());
+	}
+
+	private lineRow(parent: HTMLElement, snapshot: Snapshot, line: Line, before: Line | null, compared: boolean, sense: Sense): void {
+		const row = parent.createDiv({ cls: "fm-line-row" });
+		const edit = () => new LineModal(this.plugin.app, this.plugin, snapshot, line).open();
+		const name = row.createEl("button", { cls: "fm-line-name", attr: { type: "button", "aria-label": `Edit ${line.label}` } });
+		name.createSpan({ text: line.label });
+		const sub = [line.owner, line.note].filter(Boolean).join(" · ");
+		if (sub) name.createSpan({ cls: "fm-muted fm-line-sub", text: sub });
+		name.addEventListener("click", edit);
+		const delta = row.createDiv({ cls: "fm-line-delta" });
+		if (compared && !before) delta.createSpan({ cls: "fm-badge", text: "New" });
+		else if (before && before.cents !== line.cents) this.deltaEl(delta, line.cents - before.cents, sense);
+		const input = row.createEl("input", { cls: "fm-amount", attr: { type: "text", inputmode: "decimal", "aria-label": `Amount of ${line.label}` } });
+		const shown = this.plugin.money(line.cents);
+		input.value = shown;
+		input.dataset.focus = `${snapshot.path}|${line.key}`;
+		// The field shows the amount as money and is edited as a plain number, which reads the same in every language.
+		const plain = storeAmount(line.cents);
+		input.addEventListener("focus", () => {
+			if (input.value === shown) input.value = plain;
+			input.select();
+		});
+		input.addEventListener("keydown", (event) => {
+			// Enter saves and moves to the next amount, as in a spreadsheet.
+			if (event.key === "Enter") {
+				event.preventDefault();
+				const all = [...this.root.querySelectorAll<HTMLInputElement>("input.fm-amount")];
+				const next = all[all.indexOf(input) + 1];
+				if (next) next.focus();
+				else input.blur();
+			}
+			if (event.key === "Escape") {
+				input.value = shown;
+				input.blur();
+			}
+		});
+		// Saved when the field is left, by what it holds: a redraw while typing loses nothing.
+		input.addEventListener("blur", () => {
+			if (this.drawing || !input.isConnected) return;
+			const typed = input.value;
+			input.value = shown;
+			if (typed === shown || typed === plain) return;
+			const cents = parseAmount(typed);
+			if (cents === null) {
+				new Notice("That amount is not a number.");
+				return;
+			}
+			if (cents === line.cents) return;
+			input.value = this.plugin.money(cents);
+			void this.plugin.editLines(snapshot.path, (lines) => lines.map((l) => (l.key === line.key ? { ...l, cents } : l)));
+		});
+		const more = row.createEl("button", { cls: "fm-icon-button", attr: { type: "button", "aria-label": `More for ${line.label}` } });
+		setIcon(more, "more-horizontal");
+		more.addEventListener("click", (event) => {
+			const menu = new Menu();
+			menu.addItem((item) => item.setTitle("Edit").setIcon("pencil").onClick(edit));
+			menu.addItem((item) =>
+				item
+					.setTitle("Remove from this snapshot")
+					.setIcon("trash-2")
+					.onClick(() => void this.plugin.editLines(snapshot.path, (lines) => lines.filter((l) => l.key !== line.key), `${line.label}: removed`)),
+			);
+			menu.showAtMouseEvent(event);
+		});
+	}
+}
+
+export class FinanceView extends ItemView {
+	private cockpit: Cockpit;
+
+	constructor(
+		leaf: WorkspaceLeaf,
+		plugin: FinanceManager,
+	) {
+		super(leaf);
+		this.cockpit = new Cockpit(plugin, this.contentEl, () => this.app.workspace.requestSaveLayout());
+	}
+
+	getViewType(): string {
+		return FINANCE_VIEW;
+	}
+
+	getDisplayText(): string {
+		return "Finance";
+	}
+
+	getIcon(): string {
+		return "wallet";
+	}
+
+	async onOpen(): Promise<void> {
+		this.cockpit.start();
+	}
+
+	async onClose(): Promise<void> {
+		this.cockpit.stop();
+	}
+
+	getState(): Record<string, unknown> {
+		return { ...this.cockpit.state };
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		const raw = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
+		const kind = parseKind(raw.kind);
+		if (kind) this.cockpit.state.kind = kind;
+		if (raw.screen === "dashboard" || raw.screen === "snapshots") this.cockpit.state.screen = raw.screen;
+		if (typeof raw.selected === "object" && raw.selected !== null) {
+			const selected = raw.selected as Record<string, unknown>;
+			for (const k of ["budget", "balance"] as Kind[]) {
+				const path = selected[k];
+				if (typeof path === "string") this.cockpit.state.selected[k] = path;
+			}
+		}
+		this.cockpit.render();
+		await super.setState(state, result);
+	}
+}
