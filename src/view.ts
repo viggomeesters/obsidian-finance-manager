@@ -27,9 +27,9 @@ import {
 	type Role,
 	type Snapshot,
 } from "./model.ts";
-import type FinanceManager from "./main.ts";
+import type MoneySnapshots from "./main.ts";
 
-export const FINANCE_VIEW = "finance-manager-cockpit";
+export const FINANCE_VIEW = "money-snapshots-cockpit";
 
 type Screen = "dashboard" | "snapshots";
 
@@ -61,7 +61,7 @@ export class Cockpit {
 	private unsubscribe: (() => void) | null = null;
 
 	constructor(
-		private readonly plugin: FinanceManager,
+		private readonly plugin: MoneySnapshots,
 		private readonly root: HTMLElement,
 		private readonly saveLayout: () => void,
 	) {}
@@ -626,7 +626,7 @@ export class FinanceView extends ItemView {
 
 	constructor(
 		leaf: WorkspaceLeaf,
-		plugin: FinanceManager,
+		plugin: MoneySnapshots,
 	) {
 		super(leaf);
 		this.cockpit = new Cockpit(plugin, this.contentEl, () => this.app.workspace.requestSaveLayout());
@@ -637,7 +637,7 @@ export class FinanceView extends ItemView {
 	}
 
 	getDisplayText(): string {
-		return "Finance";
+		return "Money Snapshots";
 	}
 
 	getIcon(): string {

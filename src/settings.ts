@@ -2,7 +2,7 @@ import { PluginSettingTab, Setting, type App, type SettingDefinitionItem } from 
 import { categoriesText, cleanCurrency, DEFAULT_SETTINGS, parseCategories, type Layout } from "./config.ts";
 import { cleanFolder } from "./events.ts";
 import { KIND_INFO, type Kind } from "./model.ts";
-import type FinanceManager from "./main.ts";
+import type MoneySnapshots from "./main.ts";
 
 const FOLDER_DESC = "New snapshots go here. Every note with a finance property is shown, wherever it is.";
 const LAYOUT_DESC =
@@ -21,7 +21,7 @@ const KINDS: Kind[] = ["budget", "balance"];
 export class FinanceSettingTab extends PluginSettingTab {
 	constructor(
 		app: App,
-		private readonly plugin: FinanceManager,
+		private readonly plugin: MoneySnapshots,
 	) {
 		super(app, plugin);
 	}

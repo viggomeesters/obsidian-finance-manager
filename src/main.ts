@@ -46,7 +46,7 @@ export interface NewSnapshot {
 	from: Snapshot | null;
 }
 
-export default class FinanceManager extends Plugin {
+export default class MoneySnapshots extends Plugin {
 	settings: FinanceSettings = normalizeSettings(undefined);
 	style: VaultStyle = DEFAULT_STYLE;
 
@@ -57,7 +57,7 @@ export default class FinanceManager extends Plugin {
 	async onload(): Promise<void> {
 		this.settings = normalizeSettings(await this.loadData());
 		this.registerView(FINANCE_VIEW, (leaf) => new FinanceView(leaf, this));
-		this.addRibbonIcon("wallet", "Open finance cockpit", () => void this.openCockpit());
+		this.addRibbonIcon("wallet", "Open Money Snapshots", () => void this.openCockpit());
 		this.addCommand({ id: "open-cockpit", name: "Open cockpit", callback: () => void this.openCockpit() });
 		this.addCommand({ id: "new-budget-snapshot", name: "New budget snapshot", callback: () => this.openNew("budget") });
 		this.addCommand({ id: "new-balance-snapshot", name: "New assets and debts snapshot", callback: () => this.openNew("balance") });
@@ -156,7 +156,7 @@ export default class FinanceManager extends Plugin {
 					const snapshot = await this.read(file);
 					if (snapshot) index.set(file.path, snapshot);
 				} catch (error) {
-					console.error(`Finance Manager: could not read ${file.path}`, error);
+					console.error(`Money Snapshots: could not read ${file.path}`, error);
 				}
 			}
 			this.index = index;
@@ -176,7 +176,7 @@ export default class FinanceManager extends Plugin {
 		try {
 			if (await this.app.vault.adapter.exists(PROFILE_PATH)) toml = await this.app.vault.adapter.read(PROFILE_PATH);
 		} catch (error) {
-			console.error("Finance Manager: could not read the Bubble Vault profile", error);
+			console.error("Money Snapshots: could not read the Bubble Vault profile", error);
 		}
 		this.style = styleFromProfile(toml);
 	}
@@ -255,8 +255,8 @@ export default class FinanceManager extends Plugin {
 			if (done) new Notice(done);
 			return true;
 		} catch (error) {
-			console.error("Finance Manager:", error);
-			new Notice(`Finance Manager: ${error instanceof Error ? error.message : "could not save."} Nothing else was changed.`);
+			console.error("Money Snapshots:", error);
+			new Notice(`Money Snapshots: ${error instanceof Error ? error.message : "could not save."} Nothing else was changed.`);
 			return false;
 		}
 	}

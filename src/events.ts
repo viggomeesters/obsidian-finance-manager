@@ -34,7 +34,7 @@ export const DEFAULT_STYLE: VaultStyle = {
 export const PROFILE_PATH = ".bubble-vault/profile.toml";
 
 /** The source label on notes this plugin creates. */
-export const SOURCE = "Finance Manager";
+export const SOURCE = "Money Snapshots";
 
 const STRING = /^([A-Za-z_]+)\s*=\s*"([^"\\]*)"/;
 const LIST = /^([A-Za-z_]+)\s*=\s*\[([^\]]*)\]/;

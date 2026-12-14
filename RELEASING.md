@@ -17,10 +17,10 @@ The maintainer, or an agent the maintainer has asked to release.
 ./scripts/release-local.sh 0.1.0
 ```
 
-It clones `origin/main` into `~/.cache/obsidian-finance-manager/release/`, checks that `manifest.json` has that version and `CHANGELOG.md` a section for it, runs `scripts/check.sh`, writes `SHA256SUMS.txt`, tags and pushes the tag (exactly the manifest version, without a `v`), creates the release with `main.js`, `manifest.json` and `styles.css`, and reads it back with `scripts/check.sh --release`. Nothing from your working tree is published.
+It clones `origin/main` into `~/.cache/obsidian-money-snapshots/release/`, checks that `manifest.json` has that version and `CHANGELOG.md` a section for it, runs `scripts/check.sh`, writes `SHA256SUMS.txt`, tags and pushes the tag (exactly the manifest version, without a `v`), creates the release with `main.js`, `manifest.json` and `styles.css`, and reads it back with `scripts/check.sh --release`. Nothing from your working tree is published.
 
 Once a release exists it stays as it is; a fix gets a new version.
 
 ## Community plugins
 
-The first release is submitted once at [community.obsidian.md](https://community.obsidian.md) by the maintainer, after `./scripts/check.sh --release` is green and the id `finance-manager` is still free.
+The first release is submitted once at [community.obsidian.md](https://community.obsidian.md) by the maintainer, after `./scripts/check.sh --release` is green and the id `money-snapshots` is still free.

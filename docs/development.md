@@ -1,0 +1,25 @@
+# Development
+
+```bash
+npm ci
+./scripts/check.sh
+```
+
+`scripts/check.sh` is the one check: manifest and version rules, the build, the tests and the official Obsidian lint. [CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in, [RELEASING.md](../RELEASING.md) how a release is made.
+
+## Where things live
+
+| File | Holds |
+| --- | --- |
+| `src/model.ts` | The rules, free of Obsidian: reading and writing the table, amounts, totals, series and differences. |
+| `src/events.ts` | Paths and headers of new snapshot notes, plain or as a Bubble Vault event. |
+| `src/config.ts` | Settings and their defaults. |
+| `src/main.ts` | The plugin: the index of snapshots, watching the vault, and the queue every write goes through. |
+| `src/view.ts`, `src/charts.ts`, `src/modals.ts`, `src/settings.ts` | The cockpit, its charts, the dialogs and the settings tab. |
+| `test/` | Tests of the three rule files, with an invented household. |
+
+Amounts are whole cents in code and plain numbers such as `1911.97` in a note. The table in a note is the truth; the totals in its properties are derived from it.
+
+## Try it in a vault
+
+Build, then copy `main.js`, `manifest.json` and `styles.css` to `.obsidian/plugins/money-snapshots/` in a test vault and enable the plugin. [screenshots.md](screenshots.md) fills an empty vault with an invented household.
