@@ -88,6 +88,16 @@ owner: Both
 
 A date is a day (`2024-06-30`) or a month (`2024-07`, read as its last day). When a snapshot and a balance note give a balance for the same day, the snapshot counts. A row without a readable date or amount is left out and named under the chart. The plugin only reads balance notes; you write them by hand or with a script.
 
+## The estimate per month
+
+Your snapshots give net worth on the days you took stock. Between them the dashboard estimates it per month, once you have balance notes or incomplete snapshots: it sums the last known balance of every position.
+
+- A balance counts for two years after it was noted.
+- A position that a later complete snapshot no longer lists stops at that snapshot, until you note it again.
+- A month is left out, and the line broken there, when too little is known: the positions known must cover at least three quarters of the assets, and of the debts, of the nearest complete snapshot.
+
+The estimate is as good as what you noted. Two positions that hold the same money under two keys count twice.
+
 ## What a write changes
 
 When you change something in the cockpit, the plugin rewrites the rows you changed and the totals in the properties. Rows and cells you did not touch keep their text, including rows without a name (a subtotal of your own) and an amount written as `1.250,00`. A column the plugin needs and the note lacks, such as `Key`, is added at the end, and a snapshot note without a table gets one. Editing a snapshot's name, month or date and status changes its title (or its `name` property) and those properties. Everything else in the note stays as it is.
