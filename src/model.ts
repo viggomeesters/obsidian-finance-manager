@@ -976,6 +976,87 @@ export function positionTrends(snapshots: Snapshot[], series: BalanceSeries[]): 
 	return [...trends.values()].map(({ days, named: _named, ...trend }) => ({ ...trend, points: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) }));
 }
 
+/** What is known at the end of one month: the last balance of every position, summed. */
+export interface EstimatePoint {
+	/** The last day of the month. */
+	date: string;
+	assets: number;
+	debts: number;
+	net: number;
+	/** How many positions count in it. */
+	positions: number;
+}
+
+/** A month is left out when the positions known cover less than this share of the assets, or of the debts, of the nearest complete snapshot. */
+export const ESTIMATE_COVERAGE = 0.75;
+
+function nearest(snapshots: Snapshot[], date: string): Snapshot | null {
+	const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
+	let best: Snapshot | null = null;
+	for (const s of snapshots) if (!best || Math.abs(day(s.at) - day(date)) < Math.abs(day(best.at) - day(date))) best = s;
+	return best;
+}
+
+/** How long a balance keeps counting after it was noted. */
+export const ESTIMATE_MONTHS = 24;
+
+/**
+ * Net worth per month from everything that was noted: the last known balance
+ * of every position, from complete and incomplete snapshots and from balance
+ * notes. A balance counts for two years. A position that a later complete
+ * snapshot no longer lists stops there, until it is noted again. A month in
+ * which too little is known, measured against the nearest complete snapshot,
+ * is left out.
+ */
+export function netWorthEstimate(snapshots: Snapshot[], series: BalanceSeries[]): EstimatePoint[] {
+	const trends = positionTrends(snapshots, series).filter((t) => t.points.length);
+	if (!trends.length) return [];
+	const complete = timeline(snapshots.filter((s) => s.kind === "balance" && s.status === "actual" && s.at));
+	const first = trends.map((t) => t.points[0].date).sort()[0];
+	const last = trends.map((t) => t.points[t.points.length - 1].date).sort().pop() ?? first;
+	const out: EstimatePoint[] = [];
+	const shift = (month: string, by: number) => {
+		const [y, m] = month.split("-").map(Number);
+		const d = new Date(Date.UTC(y, m - 1 + by, 1));
+		return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+	};
+	for (let month = first.slice(0, 7); month <= last.slice(0, 7) && out.length < 1200; month = shift(month, 1)) {
+		const end = lastDay(month);
+		const oldest = shift(month, -ESTIMATE_MONTHS);
+		let whole: Snapshot | null = null;
+		for (const s of complete) if (s.at <= end) whole = s;
+		const point: EstimatePoint = { date: end, assets: 0, debts: 0, net: 0, positions: 0 };
+		const counted = new Set<string>();
+		for (const trend of trends) {
+			let known: BalancePoint | null = null;
+			for (const p of trend.points) {
+				if (p.date > end) break;
+				known = p;
+			}
+			if (!known || known.date.slice(0, 7) <= oldest) continue;
+			if (whole && known.date < whole.at && !whole.lines.some((l) => l.key === trend.key)) continue;
+			if (trend.type === "debt") point.debts += known.cents;
+			else point.assets += known.cents;
+			point.positions++;
+			counted.add(trend.key);
+		}
+		point.net = point.assets - point.debts;
+		if (!point.positions) continue;
+		// Too little known to call it net worth: of what the nearest complete snapshot owns, or of what it owes,
+		// less than the share below is covered.
+		const near = whole && whole.at.slice(0, 7) === month ? whole : nearest(complete, end);
+		const thin = (["asset", "debt"] as PositionType[]).some((type) => {
+			const lines = near?.lines.filter((l) => l.type === type) ?? [];
+			const total = lines.reduce((sum, l) => sum + Math.abs(l.cents), 0);
+			const covered = lines.filter((l) => counted.has(l.key)).reduce((sum, l) => sum + Math.abs(l.cents), 0);
+			return total > 0 && covered / total < ESTIMATE_COVERAGE;
+		});
+		if (thin) continue;
+		out.push(point);
+	}
+	return out;
+}
+
 // --- New snapshots ---
 
 /** The lines of a copy: same keys, labels and amounts, without cells of unknown columns shifting. */

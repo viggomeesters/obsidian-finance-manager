@@ -25,6 +25,8 @@ export interface LinePoint {
 	tick: string;
 	values: number[];
 	light: boolean;
+	/** The line does not run from the point before to this one: something is missing in between. */
+	gap?: boolean;
 	tip: (el: HTMLElement) => void;
 }
 
@@ -154,7 +156,7 @@ export function lineChart(parent: HTMLElement, points: LinePoint[], series: Seri
 	grid(svg, bottomValue, topValue, y, left, width - right, money);
 	for (const [s, info] of series.entries()) {
 		const g = svg.createSvg("g", { cls: ["fm-line", info.colour] });
-		if (points.length > 1) g.createSvg("path", { attr: { d: points.map((p, i) => `${i ? "L" : "M"}${x(p.x).toFixed(1)} ${y(p.values[s]).toFixed(1)}` ).join(" ") } });
+		if (points.length > 1) g.createSvg("path", { attr: { d: points.map((p, i) => `${i && !p.gap ? "L" : "M"}${x(p.x).toFixed(1)} ${y(p.values[s]).toFixed(1)}` ).join(" ") } });
 		for (const p of points) g.createSvg("circle", { attr: { cx: x(p.x), cy: y(p.values[s]), r: points.length > 24 ? 2.5 : 4 }, cls: p.light ? "is-light" : [] });
 	}
 	// The names at the line ends, pushed apart where they would overlap.
