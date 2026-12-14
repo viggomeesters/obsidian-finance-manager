@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Incomplete snapshots (`partial: true`): some lines noted, not all. They stay out of the timeline; their balances count per position.
 - *Per position* on the assets and debts dashboard: the balance of one position over time, from every actual snapshot and from balance notes (`finance: series`), a note per position with a table of dates and balances.
 - The snapshots screen sorts snapshots into timeline, scenarios and incomplete.
+- *Estimate per month* on the assets and debts dashboard: net worth per month from the last known balance of every position, for the months in which enough is known (#11).
 
 ### Changed
 

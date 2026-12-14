@@ -18,6 +18,8 @@ import {
 	parseKind,
 	positionTrends,
 	previousOf,
+	netWorthEstimate,
+	ESTIMATE_MONTHS,
 	timeline,
 	roleOf,
 	shortMonth,
@@ -319,6 +321,7 @@ export class Cockpit {
 		const snapshots = timeline(all);
 		if (!snapshots.length) {
 			this.noTimeline(body);
+			this.estimate(body, all);
 			this.positions(body, all);
 			this.compare(body, snapshots, all);
 			return;
@@ -362,9 +365,43 @@ export class Cockpit {
 			lineChart(section, points, lines, (cents) => this.plugin.money(cents, true), "Net worth, assets and debts per snapshot");
 			legend(section, [...lines.map((l) => ({ ...l, shape: "line" as const })), ...(dated.some((s) => s.status === "projection") ? [{ label: "Open dot: projection", colour: "fm-c-other", shape: "light" as const }] : [])]);
 		}
+		this.estimate(body, all);
 		this.positions(body, all);
 		this.compare(body, snapshots, all);
 		this.changes(body, snapshots);
+	}
+
+	// --- Estimate per month ---
+
+	/** Net worth per month from every balance noted; only shown when there is more than the complete snapshots. */
+	private estimate(body: HTMLElement, all: Snapshot[]): void {
+		const series = this.plugin.series();
+		if (!series.length && !all.some((s) => s.partial && s.status === "actual")) return;
+		const months = netWorthEstimate(all, series);
+		if (months.length < 3) return;
+		const section = this.section(body, "Estimate per month", `The last known balance of every position, for at most ${ESTIMATE_MONTHS / 12} years after it was noted. Months in which too little is known are left out.`);
+		const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
+		const long = months.length > 18;
+		const points: LinePoint[] = months.map((m, index) => ({
+			x: day(m.date),
+			tick: !long ? shortMonth(m.date.slice(0, 7), index === 0 || m.date.slice(5, 7) === "01", this.plugin.locale) : index === 0 || m.date.slice(5, 7) === "01" ? m.date.slice(0, 4) : "",
+			values: [m.net, m.assets, m.debts],
+			light: false,
+			tip: (el) => {
+				el.createDiv({ cls: "fm-tip-title", text: atLabel(m.date.slice(0, 7), this.plugin.locale) });
+				el.createDiv({ cls: "fm-muted", text: `Estimate from ${m.positions} ${m.positions === 1 ? "position" : "positions"}` });
+				tipRow(el, "Net worth", this.plugin.money(m.net), "fm-c-net");
+				tipRow(el, "Assets", this.plugin.money(m.assets), "fm-c0");
+				tipRow(el, "Debts", this.plugin.money(m.debts), "fm-c1");
+			},
+		}));
+		const lines = [
+			{ label: "Net worth", colour: "fm-c-net" },
+			{ label: "Assets", colour: "fm-c0" },
+			{ label: "Debts", colour: "fm-c1" },
+		];
+		lineChart(section, points, lines, (cents) => this.plugin.money(cents, true), "Estimated net worth, assets and debts per month");
+		legend(section, lines.map((l) => ({ ...l, shape: "line" as const })));
 	}
 
 	// --- Per position ---

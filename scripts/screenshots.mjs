@@ -140,6 +140,8 @@ const made = await run(async (folder, vault, total) => {
 		rows.push(`| ${date.toISOString().slice(0, 7)} | ${(309200 - i * 437 - (i > 14 ? 2500 : 0)).toFixed(2)} | ${i === 15 ? "extra repayment" : ""} |`);
 	}
 	await app.vault.create(`${folder}/Mortgage balance.md`, `---\nfinance: series\nkey: mortgage\ntype: debt\ngroup: Home\nowner: Both\n---\n\n# Mortgage\n\n| Date | Amount | Note |\n| --- | ---: | --- |\n${rows.join("\n")}\n`);
+	// And the value of the home per year, from the municipality's letter.
+	await app.vault.create(`${folder}/Home value.md`, `---\nfinance: series\nkey: home\ntype: asset\ngroup: Home\nowner: Both\n---\n\n# Home\n\n| Date | Amount | Note |\n| --- | ---: | --- |\n| 2024-06-30 | 372000 | bought |\n| 2025-01-01 | 381000 | valuation |\n`);
 	return { made: count };
 }, FOLDER, vault, TOTAL);
 if (made.error) {
@@ -237,4 +239,11 @@ await run(() => {
 	cockpit.scrollTop += section.getBoundingClientRect().top - cockpit.getBoundingClientRect().top - 70;
 });
 await shoot("per-position");
+
+await run(() => {
+	const section = [...document.querySelectorAll(".fm-section")].find((el) => el.textContent.includes("Estimate per month"));
+	const cockpit = document.querySelector(".fm-cockpit");
+	cockpit.scrollTop += section.getBoundingClientRect().top - cockpit.getBoundingClientRect().top - 70;
+});
+await shoot("estimate");
 }

@@ -314,3 +314,27 @@ test("a balance series is read from a note and joins the snapshots per position"
 	assert.equal(trends[0].label, "Loan Sam");
 	assert.deepEqual(trends[0].points.map((p) => [p.date, p.cents]), [["2024-01-15", 2200000], ["2024-03-31", 2100000], ["2025-06-30", 1890000], ["2025-09-01", 1850000]]);
 });
+
+test("net worth per month counts the last known balance of every position", async () => {
+	const { netWorthEstimate } = await import("../src/model.ts");
+	const series = (key: string, type: "asset" | "debt", points: [string, number][]) => ({ path: `${key}.md`, key, label: key, type, group: "", owner: "", points: points.map(([date, cents]) => ({ date, cents, note: "", path: `${key}.md` })), problems: [] });
+	const whole = snap("whole", "2024-03-10", [line("home", 30000000, { type: "asset" }), line("loan", 2000000, { type: "debt" })], { kind: "balance" });
+	const half = snap("half", "2024-05-02", [line("savings", 500000, { type: "asset" })], { kind: "balance", partial: true });
+	const what = snap("what", "2024-04-01", [line("home", 1, { type: "asset" })], { kind: "balance", status: "scenario" });
+	const points = netWorthEstimate([whole, half, what], [series("loan", "debt", [["2024-01-31", 2100000], ["2024-04-30", 1900000]]), series("old", "asset", [["2024-01-15", 100000]]), series("stale", "asset", [["2021-12-31", 700000]])]);
+	const at = (month: string) => points.find((p) => p.date.startsWith(month));
+	// The complete snapshot does not list "old" and "stale": they stop.
+	assert.deepEqual([at("2024-03")?.assets, at("2024-03")?.debts, at("2024-03")?.net], [30000000, 2000000, 28000000]);
+	// A later balance note and an incomplete snapshot move their own position only.
+	assert.deepEqual([at("2024-05")?.assets, at("2024-05")?.debts, at("2024-05")?.positions], [30500000, 1900000, 3]);
+	// January knows the loan only, far too little next to a snapshot with a home: left out.
+	assert.equal(at("2024-01"), undefined);
+	assert.equal(points[0].date, "2024-03-31");
+	assert.equal(points[points.length - 1].date, "2024-05-31");
+	// Without a complete snapshot there is nothing to measure against: every month with a balance counts, for two years.
+	const loose = netWorthEstimate([half], [series("stale", "asset", [["2021-12-31", 700000]])]);
+	assert.equal(loose[0].date, "2021-12-31");
+	assert.equal(loose.find((p) => p.date.startsWith("2023-12"))?.assets, 700000);
+	assert.equal(loose.find((p) => p.date.startsWith("2024-01")), undefined);
+	assert.equal(loose[loose.length - 1].assets, 500000);
+});
