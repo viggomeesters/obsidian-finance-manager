@@ -1,0 +1,279 @@
+// Every amount and name here is invented.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	balanceTotals,
+	budgetSeries,
+	budgetTotals,
+	byCategory,
+	categoryOrder,
+	compareRows,
+	DEFAULT_CATEGORIES,
+	diffLines,
+	effectiveBudget,
+	newKey,
+	newTable,
+	parseAmount,
+	parseCategories,
+	parseLines,
+	previousOf,
+	slug,
+	sortSnapshots,
+	storeAmount,
+	toSnapshot,
+	totalProperties,
+	writeLines,
+	type Line,
+	type Snapshot,
+} from "../src/model.ts";
+
+const BUDGET = `---
+finance: budget
+---
+
+# December 2026
+
+| Line | Category | Amount | Note | Key |
+| --- | --- | ---: | --- | --- |
+| Salary Robin | Income | 3200.00 |  | salary-robin |
+| Salary Sam | Income | 2100.50 | four days | salary-sam |
+| Rent | Housing | 1250.00 |  | rent |
+| Electricity | Utilities | 85.00 |  | electricity |
+| Index fund | Savings | 300.00 |  | index-fund |
+| Groceries and fun | Living | 1400.00 |  | living |
+
+## Activity
+`;
+
+const line = (key: string, cents: number, extra: Partial<Line> = {}): Line => ({ key, label: key, category: "Housing", type: "asset", owner: "", cents, note: "", cells: [], ...extra });
+const snap = (name: string, at: string, lines: Line[], extra: Partial<Snapshot> = {}): Snapshot => ({ path: `${name}.md`, kind: "budget", name, at, status: "actual", lines, problems: [], ...extra });
+
+test("parseAmount reads what people type", () => {
+	assert.equal(parseAmount("1911.97"), 191197);
+	assert.equal(parseAmount("1.911,97"), 191197);
+	assert.equal(parseAmount("€ 1,911.97"), 191197);
+	assert.equal(parseAmount("1911,97"), 191197);
+	assert.equal(parseAmount("1.250"), 125000);
+	assert.equal(parseAmount("1,250"), 125000);
+	assert.equal(parseAmount("0.125"), 13);
+	assert.equal(parseAmount("12,5"), 1250);
+	assert.equal(parseAmount("1 250"), 125000);
+	assert.equal(parseAmount("-20"), -2000);
+	assert.equal(parseAmount("−20,10"), -2010);
+	assert.equal(parseAmount("(35)"), -3500);
+	assert.equal(parseAmount("1.234.567"), 123456700);
+	assert.equal(parseAmount("0"), 0);
+	assert.equal(parseAmount(""), null);
+	assert.equal(parseAmount("n/a"), null);
+});
+
+test("storeAmount writes plain numbers and round-trips", () => {
+	assert.equal(storeAmount(191197), "1911.97");
+	assert.equal(storeAmount(-5), "-0.05");
+	assert.equal(storeAmount(100000), "1000.00");
+	for (const cents of [0, 1, 99, 100, 123456789, -250]) assert.equal(parseAmount(storeAmount(cents)), cents);
+});
+
+test("slug", () => {
+	assert.equal(slug("Salary Robin"), "salary-robin");
+	assert.equal(slug("  Crèche & after-school "), "creche-after-school");
+});
+
+test("parseLines reads the table", () => {
+	const { lines, problems, found } = parseLines(BUDGET);
+	assert.equal(found, true);
+	assert.deepEqual(problems, []);
+	assert.equal(lines.length, 6);
+	assert.deepEqual(
+		lines.map((l) => [l.key, l.category, l.cents]),
+		[
+			["salary-robin", "Income", 320000],
+			["salary-sam", "Income", 210050],
+			["rent", "Housing", 125000],
+			["electricity", "Utilities", 8500],
+			["index-fund", "Savings", 30000],
+			["living", "Living", 140000],
+		],
+	);
+	assert.equal(lines[1].note, "four days");
+});
+
+test("parseLines reports what it cannot read and keeps keys unique", () => {
+	const { lines, problems } = parseLines("| Line | Amount |\n| --- | --- |\n| Rent | soon |\n| Rent | 10 |\n|  | 5 |\n");
+	assert.deepEqual(lines.map((l) => [l.key, l.cents]), [["rent", 0], ["rent-2", 1000]]);
+	assert.equal(problems.length, 2);
+});
+
+test("parseLines skips tables without an amount and tables in code", () => {
+	assert.equal(parseLines("| A | B |\n| --- | --- |\n| 1 | 2 |\n").found, false);
+	assert.equal(parseLines("```\n| Line | Amount |\n| --- | --- |\n| Rent | 1 |\n```\n").found, false);
+});
+
+test("parseLines reads a balance with types and escaped pipes", () => {
+	const { lines } = parseLines("| Position | Type | Group | Owner | Amount |\n| --- | --- | --- | --- | ---: |\n| Savings a\\|b | asset | Savings | Robin | 12000 |\n| Mortgage | debt | Home | | 250000 |\n");
+	assert.equal(lines[0].label, "Savings a|b");
+	assert.equal(lines[0].owner, "Robin");
+	assert.equal(lines[1].type, "debt");
+	assert.deepEqual(balanceTotals(lines), { assets: 1200000, debts: 25000000, net: -23800000 });
+});
+
+test("writeLines replaces only the table", () => {
+	const { lines } = parseLines(BUDGET);
+	const out = writeLines(BUDGET, "budget", lines.map((l) => (l.key === "rent" ? { ...l, cents: 130000 } : l)));
+	assert.equal(out, BUDGET.replace("| Rent | Housing | 1250.00 |", "| Rent | Housing | 1300.00 |"));
+	// Writing what was read changes nothing.
+	assert.equal(writeLines(BUDGET, "budget", lines), BUDGET);
+});
+
+test("writeLines keeps unknown columns and adds missing ones", () => {
+	const note = "| Line | Paid from | Amount |\n| --- | --- | --- |\n| Rent | joint account | 1250 |\n\nText after.\n";
+	const { lines } = parseLines(note);
+	const out = writeLines(note, "budget", [...lines, { ...line("gym", 2500), label: "Gym", category: "Subscriptions" }]);
+	assert.equal(
+		out,
+		"| Line | Paid from | Amount | Category | Note | Key |\n| --- | --- | --- | --- | --- | --- |\n| Rent | joint account | 1250 |  |  | rent |\n| Gym |  | 25.00 | Subscriptions |  | gym |\n\nText after.\n",
+	);
+});
+
+test("writeLines puts a new table before the Activity section and keeps CRLF", () => {
+	const out = writeLines("# Title\r\n\r\n## Activity\r\n\r\n> bubble\r\n", "budget", [line("rent", 100, { label: "Rent" })]);
+	assert.equal(out, "# Title\r\n\r\n| Line | Category | Amount | Note | Key |\r\n| --- | --- | ---: | --- | --- |\r\n| Rent | Housing | 1.00 |  | rent |\r\n\r\n## Activity\r\n\r\n> bubble\r\n");
+	assert.equal(writeLines("# Title\n", "budget", []), "# Title\n\n| Line | Category | Amount | Note | Key |\n| --- | --- | ---: | --- | --- |\n");
+});
+
+test("newTable and newKey", () => {
+	assert.equal(newTable("balance", [line("home", 30000000, { label: "Home", category: "Home", owner: "Both" })]), "| Position | Type | Group | Owner | Amount | Note | Key |\n| --- | --- | --- | --- | ---: | --- | --- |\n| Home | asset | Home | Both | 300000.00 |  | home |");
+	assert.equal(newKey("Rent", [line("rent", 1), line("rent-2", 1)]), "rent-3");
+	assert.equal(newKey("!!!", []), "line");
+});
+
+test("toSnapshot needs a finance property and a usable time", () => {
+	assert.equal(toSnapshot("a.md", {}, BUDGET), null);
+	const ok = toSnapshot("x/20261214-budget-december.md", { finance: "budget", period: "2026-12", status: "projection" }, BUDGET);
+	assert.equal(ok?.name, "December 2026");
+	assert.equal(toSnapshot("x/20261214-budget-december.md", { finance: "budget" }, "")?.name, "20261214-budget-december");
+	assert.equal(ok?.at, "2026-12");
+	assert.equal(ok?.status, "projection");
+	assert.deepEqual(ok?.problems, []);
+	assert.equal(toSnapshot("a.md", { finance: "budget", period: "2026-12-01" }, BUDGET)?.at, "2026-12");
+	assert.equal(toSnapshot("a.md", { finance: "balance", date: "2026-12" }, BUDGET)?.at, "2026-12-01");
+	const bad = toSnapshot("a.md", { finance: "Balance", date: "soon", name: "Now" }, "no table");
+	assert.equal(bad?.at, "");
+	assert.equal(bad?.problems.length, 2);
+});
+
+test("budget totals follow the roles", () => {
+	const { lines } = parseLines(BUDGET);
+	assert.deepEqual(budgetTotals(lines, DEFAULT_CATEGORIES), { income: 530050, expenses: 133500, savings: 30000, living: 140000, free: 366550, left: 226550 });
+	assert.deepEqual(totalProperties("budget", lines, DEFAULT_CATEGORIES), { income: 5300.5, expenses: 1335, savings: 300, free: 3665.5 });
+	// A category the settings do not name is an expense.
+	assert.equal(budgetTotals([line("x", 100, { category: "Pets" })], DEFAULT_CATEGORIES).expenses, 100);
+});
+
+test("categories from text", () => {
+	assert.deepEqual(parseCategories("Inkomen = income\nWonen\nwonen = savings\nRaar = nope\n\nSparen = SAVINGS"), [
+		{ name: "Inkomen", role: "income" },
+		{ name: "Wonen", role: "expense" },
+		{ name: "Sparen", role: "savings" },
+	]);
+	assert.deepEqual(categoryOrder(["Pets", "housing", "Income", "Art"], DEFAULT_CATEGORIES), ["Income", "Housing", "Art", "Pets"]);
+	const groups = byCategory(parseLines(BUDGET).lines, ["Income", "Housing"]);
+	assert.deepEqual(groups.map((g) => [g.category, g.cents]), [["Income", 530050], ["Housing", 125000], ["Utilities", 8500], ["Savings", 30000], ["Living", 140000]]);
+});
+
+test("a budget snapshot counts until the next one starts", () => {
+	const dec = snap("December", "2026-12", [line("rent", 100)]);
+	const feb = snap("Second child", "2027-02", [line("rent", 100), line("daycare", 50)], { status: "projection" });
+	const series = budgetSeries([feb, dec], "2026-12");
+	assert.deepEqual(series.map((p) => [p.month, p.snapshot.name, p.starts]), [
+		["2026-12", "December", true],
+		["2027-01", "December", false],
+		["2027-02", "Second child", true],
+	]);
+	// The series runs on to the current month.
+	assert.equal(budgetSeries([dec], "2027-03").length, 4);
+	assert.equal(budgetSeries([dec], "2030-12", 12).length, 12);
+	assert.equal(effectiveBudget([dec, feb], "2027-01")?.name, "December");
+	assert.equal(effectiveBudget([dec, feb], "2027-06")?.name, "Second child");
+	assert.equal(effectiveBudget([dec, feb], "2026-11"), null);
+});
+
+test("in the same month an actual snapshot counts over a projection", () => {
+	const guess = snap("Guess", "2027-02", [], { status: "projection" });
+	const real = snap("As it was", "2027-02", []);
+	assert.deepEqual(sortSnapshots([real, guess]).map((s) => s.name), ["Guess", "As it was"]);
+	assert.equal(effectiveBudget([real, guess], "2027-02")?.name, "As it was");
+	assert.equal(previousOf(real, [real, guess])?.name, "Guess");
+	assert.equal(previousOf(guess, [real, guess]), null);
+});
+
+test("diffLines names new, gone and changed lines, largest first", () => {
+	const changes = diffLines([line("rent", 100), line("gym", 30), line("phone", 20)], [line("rent", 100), line("phone", 25), line("daycare", 500)]);
+	assert.deepEqual(changes.map((c) => [c.key, c.before, c.after, c.delta]), [
+		["daycare", null, 500, 500],
+		["gym", 30, null, -30],
+		["phone", 20, 25, 5],
+	]);
+});
+
+test("compareRows puts snapshots side by side by key", () => {
+	const rows = compareRows([snap("a", "2026-12", [line("rent", 100, { label: "Rent" })]), snap("b", "2027-02", [line("rent", 120, { label: "Rent (new flat)" }), line("daycare", 50)])]);
+	assert.deepEqual(rows.map((r) => [r.key, r.label, r.cents]), [
+		["rent", "Rent (new flat)", [100, 120]],
+		["daycare", "daycare", [null, 50]],
+	]);
+});
+
+test("the name of a snapshot is its title unless it has a name property", async () => {
+	const { titleOf, withTitle, kindInText } = await import("../src/model.ts");
+	assert.equal(titleOf(BUDGET), "December 2026");
+	assert.equal(titleOf("---\na: 1\n---\n```\n# not this\n```\ntext\n"), "");
+	assert.equal(toSnapshot("a.md", { finance: "budget", period: "2026-12" }, BUDGET)?.name, "December 2026");
+	assert.equal(toSnapshot("a.md", { finance: "budget", period: "2026-12", name: "Winter" }, BUDGET)?.name, "Winter");
+	assert.equal(withTitle(BUDGET, "Winter | plan"), BUDGET.replace("# December 2026", "# Winter | plan"));
+	assert.equal(withTitle("no title\n", "x"), null);
+	assert.equal(kindInText(BUDGET), "budget");
+	assert.equal(kindInText('---\nfinance: "balance"\n---\n'), "balance");
+	assert.equal(kindInText("finance: budget\n"), null);
+});
+
+test("parseAmount takes a currency and refuses what is no amount", () => {
+	assert.equal(parseAmount("1.250,00 kr."), 125000);
+	assert.equal(parseAmount("kr. 100"), 10000);
+	assert.equal(parseAmount("Rs. 500"), 50000);
+	assert.equal(parseAmount("EUR 12,50"), 1250);
+	assert.equal(parseAmount("−€ 20"), -2000);
+	assert.equal(parseAmount("(5)"), -500);
+	for (const bad of ["5-3", "2026-12-31", "3x40", "1e3", "tbd", "--5", ""]) assert.equal(parseAmount(bad), null, bad);
+});
+
+test("writeLines keeps rows and cells it does not change", () => {
+	const note = "# T\n\n|Line|Type|Amount|ID|Key|\n|:--|:-:|--:|--|--|\n| Rent | fixed | 1.250,00 | NL12 INGB | rent |\n|  | subtotal | 500 |\n| Gym | flex | tbd | X 1 | gym | extra |\n| Car | flex | 10 |  | car |\n\nAfter\n";
+	const { lines } = parseLines(note);
+	assert.equal(lines.length, 3);
+	assert.equal(writeLines(note, "budget", lines), note.replace("|Line|Type|Amount|ID|Key|\n|:--|:-:|--:|--|--|", "| Line | Type | Amount | ID | Key | Category | Note |\n| :-- | :-: | --: | -- | -- | --- | --- |").replace("| NL12 INGB | rent |\n", "| NL12 INGB | rent |  |  |\n").replace("| X 1 | gym | extra |", "| X 1 | gym |  |  |").replace("|  | car |", "|  | car |  |  |"));
+	const full = "| Line | Category | Amount | Note | Key |\n|:--|--|--:|--|--|\n|Rent|Housing|1.250,00||rent|\n| | subtotal | 500 |\n| Gym | Fun | tbd |  | gym | extra |\n| Car | Fun | 10 |  | car |\n";
+	const read = parseLines(full).lines;
+	assert.equal(writeLines(full, "budget", read), full);
+	const edited = writeLines(full, "budget", read.map((l) => (l.key === "car" ? { ...l, cents: 2000 } : l)));
+	assert.equal(edited, full.replace("| Car | Fun | 10 |", "| Car | Fun | 20.00 |"));
+	const removed = writeLines(full, "budget", read.filter((l) => l.key !== "rent"));
+	assert.ok(removed.includes("| | subtotal | 500 |") && removed.includes("| tbd |") && !removed.includes("Rent"));
+});
+
+test("a balance reports an unknown type and reads common words for a debt", () => {
+	const note = "| Position | Type | Amount |\n| --- | --- | --- |\n| Loan | liabilities | 100 |\n| Odd | weird | 5 |\n";
+	const { lines, problems } = parseLines(note, "balance");
+	assert.equal(lines[0].type, "debt");
+	assert.equal(problems.length, 1);
+	assert.match(problems[0], /weird/);
+	assert.ok(writeLines(note, "balance", lines).includes("| Odd | weird | 5 |"));
+});
+
+test("tables in the properties are skipped and a title in code is left alone", async () => {
+	const { withTitle, kindInText } = await import("../src/model.ts");
+	const note = "---\nfinance: budget # mine\ntext: |\n  | Line | Amount |\n  | --- | --- |\n  | A | 1 |\n---\n```\n# not this\n```\n# Old\n\n| Line | Amount |\n| --- | --- |\n| B | 2 |\n";
+	assert.deepEqual(parseLines(note).lines.map((l) => l.label), ["B"]);
+	assert.equal(withTitle(note, "New"), note.replace("# Old", "# New"));
+	assert.equal(kindInText(note), "budget");
+});
