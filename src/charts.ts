@@ -155,7 +155,7 @@ export function lineChart(parent: HTMLElement, points: LinePoint[], series: Seri
 	for (const [s, info] of series.entries()) {
 		const g = svg.createSvg("g", { cls: ["fm-line", info.colour] });
 		if (points.length > 1) g.createSvg("path", { attr: { d: points.map((p, i) => `${i ? "L" : "M"}${x(p.x).toFixed(1)} ${y(p.values[s]).toFixed(1)}` ).join(" ") } });
-		for (const p of points) g.createSvg("circle", { attr: { cx: x(p.x), cy: y(p.values[s]), r: 4 }, cls: p.light ? "is-light" : [] });
+		for (const p of points) g.createSvg("circle", { attr: { cx: x(p.x), cy: y(p.values[s]), r: points.length > 24 ? 2.5 : 4 }, cls: p.light ? "is-light" : [] });
 	}
 	// The names at the line ends, pushed apart where they would overlap.
 	const last = points[points.length - 1];

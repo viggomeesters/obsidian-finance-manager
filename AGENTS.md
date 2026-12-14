@@ -3,6 +3,7 @@
 - Obsidian plugin in TypeScript, bundled with esbuild into `main.js` (not tracked).
 - The one check: `./scripts/check.sh` (shared `check-obsidian.sh`: manifest, versions, build, `node --test`, official lint). The pre-push hook runs it too.
 - Domain rules live in `src/model.ts`, `src/events.ts` and `src/config.ts`, free of Obsidian, and are tested in `test/`. A snapshot is one note with a `finance` property (`budget` or `balance`); its table of lines is the truth and the totals in the properties are derived from it. Amounts are whole cents in code and plain numbers such as `1911.97` in a note.
+- Only actual and projected, complete snapshots form the timeline (`timeline()`); a `status: scenario` or `partial: true` snapshot stays out of it. A `finance: series` note holds dated balances of one position and is read only.
 - A write replaces only the table and the total properties; the rest of the note stays byte for byte. The Activity section stays the last section of a note.
 - In a vault with a Bubble Vault profile a new snapshot is an event package; the name is then the note's title, never a `name` property (Bubble Vault flags a `name` that repeats the title).
 - The README is the landing page (hero, screenshots, who it is for, get started); technical depth lives in `docs/`, one subject per file. Screenshots come from `scripts/screenshots.mjs`, the hero from `scripts/hero.mjs` (`docs/screenshots.md`).
