@@ -1,6 +1,6 @@
 import { Modal, Notice, Setting, type App } from "obsidian";
 import { atLabel, cleanCell, dateKey, isDate, isMonth, KIND_INFO, newKey, nextMonth, parseAmount, storeAmount, type Kind, type Line, type PositionType, type Snapshot, type Status } from "./model.ts";
-import type FinanceManager from "./main.ts";
+import type MoneySnapshots from "./main.ts";
 
 function onEnter(input: HTMLInputElement, run: () => void): void {
 	input.addEventListener("keydown", (event) => {
@@ -23,7 +23,7 @@ export class NewSnapshotModal extends Modal {
 
 	constructor(
 		app: App,
-		private readonly plugin: FinanceManager,
+		private readonly plugin: MoneySnapshots,
 		private readonly kind: Kind,
 		/** New: the snapshot to copy the lines from. Edit: the snapshot itself. */
 		private readonly from: Snapshot | null,
@@ -135,7 +135,7 @@ export class LineModal extends Modal {
 
 	constructor(
 		app: App,
-		private readonly plugin: FinanceManager,
+		private readonly plugin: MoneySnapshots,
 		private readonly snapshot: Snapshot,
 		private readonly line: Line | null,
 		preset: { category?: string; type?: PositionType } = {},

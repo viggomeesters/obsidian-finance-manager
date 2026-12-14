@@ -42,7 +42,7 @@ case $rc in
 esac
 gh release view "$version" --repo "$repo" >/dev/null 2>&1 && fail "a release $version already exists (possibly a draft)"
 
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/obsidian-finance-manager/release"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/obsidian-money-snapshots/release"
 mkdir -p "$cache"
 cache=$(cd "$cache" && pwd)
 work=$(mktemp -d "$cache/run.XXXXXX")

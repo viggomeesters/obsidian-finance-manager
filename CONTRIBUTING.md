@@ -23,7 +23,7 @@ GitHub Actions is currently unavailable on this account, so the check runs on th
 ./scripts/ci-local.sh          # after pushing the branch
 ```
 
-It clones the pushed commit into `~/.cache/obsidian-finance-manager/ci/`, runs `./scripts/check.sh` there and reports the result as the commit status `ci/local`. It runs the commit's own code, so it only accepts the head of a branch in this repository: a contribution from a fork is read first and then pushed to a branch here.
+It clones the pushed commit into `~/.cache/obsidian-money-snapshots/ci/`, runs `./scripts/check.sh` there and reports the result as the commit status `ci/local`. It runs the commit's own code, so it only accepts the head of a branch in this repository: a contribution from a fork is read first and then pushed to a branch here.
 
 ## Data
 

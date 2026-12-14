@@ -9,7 +9,7 @@
 #
 # It runs the commit's own code (npm ci, check.sh) on this machine, so it only
 # accepts the head of a branch in this repository: read a contributor's diff
-# before pushing it to a branch here. Logs: ~/.cache/obsidian-finance-manager/ci/<sha>.log.
+# before pushing it to a branch here. Logs: ~/.cache/obsidian-money-snapshots/ci/<sha>.log.
 set -eu
 
 fail() { printf 'ci-local: %s\n' "$1" >&2; exit 1; }
@@ -24,7 +24,7 @@ heads=$(gh api "repos/$repo/commits/$sha/branches-where-head" -q length 2>/dev/n
 	fail "$sha is not on GitHub yet; push it first"
 [ "$heads" -gt 0 ] || fail "$sha is not the head of a branch in $repo; push it to a branch first"
 
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/obsidian-finance-manager/ci"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/obsidian-money-snapshots/ci"
 mkdir -p "$cache"
 cache=$(cd "$cache" && pwd)
 dir=$(mktemp -d "$cache/run.XXXXXX")

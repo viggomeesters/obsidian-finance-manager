@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Source of hero.png (1280 × 640, rendered at double density). Render: see docs/screenshots.md. -->
+<html lang="en">
+<meta charset="utf-8">
+<style>
+	* { box-sizing: border-box; margin: 0; }
+	body { width: 1280px; height: 640px; overflow: hidden; font-family: system-ui, "Helvetica Neue", Arial, sans-serif; background: #16171d; color: #f2f2f5; }
+	.frame { position: relative; width: 1280px; height: 640px; background: radial-gradient(900px 520px at 88% 8%, #2d2560 0%, transparent 62%), radial-gradient(700px 420px at 0% 100%, #123a4a 0%, transparent 60%), #16171d; }
+	.text { position: absolute; left: 64px; top: 0; bottom: 0; width: 440px; display: flex; flex-direction: column; justify-content: center; }
+	.mark { display: flex; align-items: center; gap: 14px; font-size: 22px; font-weight: 600; color: #b9b4ff; letter-spacing: 0.01em; }
+	.mark svg { width: 30px; height: 30px; }
+	h1 { margin-top: 26px; font-size: 58px; line-height: 1.04; font-weight: 800; letter-spacing: -0.025em; }
+	p { margin-top: 24px; font-size: 25px; line-height: 1.38; color: #c3c5d0; }
+	.for { margin-top: 34px; font-size: 18px; color: #a9adbd; }
+	.shot { position: absolute; left: 540px; top: 50%; transform: translateY(-50%); width: 692px; border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09); }
+	.shot img { display: block; width: 100%; }
+</style>
+<div class="frame">
+	<div class="text">
+		<div class="mark">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+			Money Snapshots
+		</div>
+		<h1>Your money,<br>one moment<br>at a time</h1>
+		<p>See what your month costs, what you own and owe, and how both change.</p>
+		<div class="for">For Obsidian · plain notes · nothing leaves your vault</div>
+	</div>
+	<div class="shot"><img src="budget-dashboard.png" alt=""></div>
+</div>
+</html>
