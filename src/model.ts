@@ -1018,11 +1018,11 @@ export function netWorthEstimate(snapshots: Snapshot[], series: BalanceSeries[])
 	const shift = (month: string, by: number) => {
 		const [y, m] = month.split("-").map(Number);
 		const d = new Date(Date.UTC(y, m - 1 + by, 1));
-		return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+		return `${String(d.getUTCFullYear()).padStart(4, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 	};
 	for (let month = first.slice(0, 7); month <= last.slice(0, 7) && out.length < 1200; month = shift(month, 1)) {
 		const end = lastDay(month);
-		const oldest = `${shift(month, -ESTIMATE_MONTHS)}-31`;
+		const oldest = shift(month, -ESTIMATE_MONTHS);
 		let whole: Snapshot | null = null;
 		for (const s of complete) if (s.at <= end) whole = s;
 		const point: EstimatePoint = { date: end, assets: 0, debts: 0, net: 0, positions: 0 };
@@ -1033,7 +1033,7 @@ export function netWorthEstimate(snapshots: Snapshot[], series: BalanceSeries[])
 				if (p.date > end) break;
 				known = p;
 			}
-			if (!known || known.date < oldest) continue;
+			if (!known || known.date.slice(0, 7) <= oldest) continue;
 			if (whole && known.date < whole.at && !whole.lines.some((l) => l.key === trend.key)) continue;
 			if (trend.type === "debt") point.debts += known.cents;
 			else point.assets += known.cents;
@@ -1044,7 +1044,7 @@ export function netWorthEstimate(snapshots: Snapshot[], series: BalanceSeries[])
 		if (!point.positions) continue;
 		// Too little known to call it net worth: of what the nearest complete snapshot owns, or of what it owes,
 		// less than the share below is covered.
-		const near = nearest(complete, end);
+		const near = whole && whole.at.slice(0, 7) === month ? whole : nearest(complete, end);
 		const thin = (["asset", "debt"] as PositionType[]).some((type) => {
 			const lines = near?.lines.filter((l) => l.type === type) ?? [];
 			const total = lines.reduce((sum, l) => sum + Math.abs(l.cents), 0);

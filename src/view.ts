@@ -382,11 +382,14 @@ export class Cockpit {
 		const section = this.section(body, "Estimate per month", `The last known balance of every position, for at most ${ESTIMATE_MONTHS / 12} years after it was noted. Months in which too little is known are left out.`);
 		const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86400000;
 		const long = months.length > 18;
+		const newYear = (index: number) => index === 0 || months[index - 1].date.slice(0, 4) !== months[index].date.slice(0, 4);
 		const points: LinePoint[] = months.map((m, index) => ({
 			x: day(m.date),
-			tick: !long ? shortMonth(m.date.slice(0, 7), index === 0 || m.date.slice(5, 7) === "01", this.plugin.locale) : index === 0 || m.date.slice(5, 7) === "01" ? m.date.slice(0, 4) : "",
+			tick: !long ? shortMonth(m.date.slice(0, 7), newYear(index), this.plugin.locale) : newYear(index) ? m.date.slice(0, 4) : "",
 			values: [m.net, m.assets, m.debts],
 			light: false,
+			// A month that was left out breaks the line.
+			gap: index > 0 && day(m.date) - day(months[index - 1].date) > 31,
 			tip: (el) => {
 				el.createDiv({ cls: "fm-tip-title", text: atLabel(m.date.slice(0, 7), this.plugin.locale) });
 				el.createDiv({ cls: "fm-muted", text: `Estimate from ${m.positions} ${m.positions === 1 ? "position" : "positions"}` });

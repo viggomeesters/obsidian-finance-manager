@@ -94,7 +94,7 @@ Your snapshots give net worth on the days you took stock. Between them the dashb
 
 - A balance counts for two years after it was noted.
 - A position that a later complete snapshot no longer lists stops at that snapshot, until you note it again.
-- A month is left out when too little is known: the positions known must cover at least three quarters of the assets, and of the debts, of the nearest complete snapshot.
+- A month is left out, and the line broken there, when too little is known: the positions known must cover at least three quarters of the assets, and of the debts, of the nearest complete snapshot.
 
 The estimate is as good as what you noted. Two positions that hold the same money under two keys count twice.
 
