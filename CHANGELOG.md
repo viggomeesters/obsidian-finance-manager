@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - A cockpit with two tabs, *Monthly budget* and *Assets and debts*, each with a dashboard and a snapshots screen (#1).
-- Snapshots as plain notes: a `finance` property, a month or date, a status (actual, projection or scenario) and a table of lines. A budget snapshot counts until the next one starts.
+- Snapshots as plain notes: a `finance` property, a month or date, a status (actual, projection or scenario) and a table of lines. A budget snapshot counts until the next one starts, for at most a year.
 - Dashboard: key figures with the change since the previous snapshot, a chart per month or over time, snapshots side by side with drill-down per category, and what changed from one snapshot to the next.
 - Snapshots screen: edit amounts in place, add, change and remove lines, rename a snapshot, and start a new one as a copy.
 - Totals as properties of each snapshot note, for Bases and search.

@@ -301,10 +301,12 @@ export class Cockpit {
 							el.createDiv({ cls: "fm-muted", text: "No snapshot counts here: the one before is more than a year old." });
 						},
 					};
+				// The first month after a gap always says which month and year it is.
+				const afterGap = index > 0 && !series[index - 1].snapshot;
 				const t = budgetTotals(snapshot.lines, rules);
 				const groups = byCategory(spending(snapshot.lines), order);
 				return {
-					tick: index % every === 0 ? shortMonth(point.month, index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
+					tick: afterGap || index % every === 0 ? shortMonth(point.month, afterGap || index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
 					marker: t.income,
 					light: snapshot.status === "projection",
 					segments: groups.map((g) => ({ label: g.category, cents: g.cents, colour: this.categoryColour(g.category) })),
