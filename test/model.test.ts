@@ -185,7 +185,7 @@ test("a budget snapshot counts until the next one starts", () => {
 	const dec = snap("December", "2026-12", [line("rent", 100)]);
 	const feb = snap("Second child", "2027-02", [line("rent", 100), line("daycare", 50)], { status: "projection" });
 	const series = budgetSeries([feb, dec], "2026-12");
-	assert.deepEqual(series.map((p) => [p.month, p.snapshot.name, p.starts]), [
+	assert.deepEqual(series.map((p) => [p.month, p.snapshot?.name, p.starts]), [
 		["2026-12", "December", true],
 		["2027-01", "December", false],
 		["2027-02", "Second child", true],
@@ -193,6 +193,16 @@ test("a budget snapshot counts until the next one starts", () => {
 	// The series runs on to the current month.
 	assert.equal(budgetSeries([dec], "2027-03").length, 4);
 	assert.equal(budgetSeries([dec], "2030-12", 12).length, 12);
+	// Between two snapshots a budget counts for a year; the rest is one gap.
+	const old = snap("Student", "2018-04", [line("rent", 100)]);
+	const far = budgetSeries([old, dec], "2027-01");
+	assert.equal(far.length, 12 + 1 + 2);
+	assert.deepEqual([far[11].month, far[11].snapshot?.name], ["2019-03", "Student"]);
+	assert.deepEqual([far[12].month, far[12].snapshot, far[12].through], ["2019-04", null, "2026-11"]);
+	assert.deepEqual([far[13].month, far[13].snapshot?.name, far[13].starts], ["2026-12", "December", true]);
+	// Exactly a year apart leaves no gap.
+	assert.equal(budgetSeries([snap("a", "2025-12", []), dec], "2026-12").every((p) => p.snapshot), true);
+	assert.equal(budgetSeries([snap("a", "2025-11", []), dec], "2026-12").filter((p) => !p.snapshot).length, 1);
 	assert.equal(effectiveBudget([dec, feb], "2027-01")?.name, "December");
 	assert.equal(effectiveBudget([dec, feb], "2027-06")?.name, "Second child");
 	assert.equal(effectiveBudget([dec, feb], "2026-11"), null);
@@ -286,7 +296,7 @@ test("scenarios and incomplete snapshots stay out of the timeline", async () => 
 	const b = snap("b", "2026-04", [line("rent", 120)]);
 	const all = [a, what, half, b];
 	assert.deepEqual(timeline(all).map((s) => s.name), ["a", "b"]);
-	assert.deepEqual(budgetSeries(all, "2026-04").map((p) => p.snapshot.name), ["a", "a", "a", "b"]);
+	assert.deepEqual(budgetSeries(all, "2026-04").map((p) => p.snapshot?.name), ["a", "a", "a", "b"]);
 	assert.equal(effectiveBudget(all, "2026-03")?.name, "a");
 	assert.equal(previousOf(b, all)?.name, "a");
 	assert.equal(previousOf(what, all)?.name, "a");
