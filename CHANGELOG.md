@@ -4,26 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-### Added
-
-- Status *scenario*: a what-if that stays out of the timeline and the charts. Add it to *Side by side* to compare it with the snapshot that counts in its month (#9).
-- Incomplete snapshots (`partial: true`): some lines noted, not all. They stay out of the timeline; their balances count per position.
-- *Per position* on the assets and debts dashboard: the balance of one position over time, from every actual snapshot and from balance notes (`finance: series`), a note per position with a table of dates and balances.
-- The snapshots screen sorts snapshots into timeline, scenarios and incomplete.
-- *Estimate per month* on the assets and debts dashboard: net worth per month from the last known balance of every position, for the months in which enough is known (#11).
-
-### Changed
-
-- The charts show the whole history instead of the latest part.
-
-## [0.1.0] - 2026-12-14
+## [0.1.0] - 2026-12-15
 
 ### Added
 
 - A cockpit with two tabs, *Monthly budget* and *Assets and debts*, each with a dashboard and a snapshots screen (#1).
-- Snapshots as plain notes: a `finance` property, a month or date, a status (actual or projection) and a table of lines. A budget snapshot counts until the next one starts.
+- Snapshots as plain notes: a `finance` property, a month or date, a status (actual, projection or scenario) and a table of lines. A budget snapshot counts until the next one starts.
 - Dashboard: key figures with the change since the previous snapshot, a chart per month or over time, snapshots side by side with drill-down per category, and what changed from one snapshot to the next.
 - Snapshots screen: edit amounts in place, add, change and remove lines, rename a snapshot, and start a new one as a copy.
 - Totals as properties of each snapshot note, for Bases and search.
 - Bubble Vault: in a vault with a profile a new snapshot is an event package with the event properties, navigation and owner block.
 - Settings: folders, note layout, currency and your own budget categories with their role.
+- Status *scenario*: a what-if that stays out of the timeline and the charts. Add it to *Side by side* to compare it with the snapshot that counts in its month (#9).
+- Incomplete snapshots (`partial: true`): some lines noted, not all. They stay out of the timeline; their balances count per position.
+- *Per position* on the assets and debts dashboard: the balance of one position over time, from every actual snapshot and from balance notes (`finance: series`), a note per position with a table of dates and balances.
+- The snapshots screen sorts snapshots into timeline, scenarios and incomplete.
+- *Estimate per month* on the assets and debts dashboard: net worth per month from the last known balance of every position, for the months in which enough is known (#11).
+- The charts show the whole history.
+- Between two snapshots a budget counts for at most a year; the chart shows a gap after that (#13).
