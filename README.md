@@ -2,7 +2,7 @@
 
 ![Money Snapshots: your money, one moment at a time. See what your month costs, what you own and owe, and how both change. Next to it the budget dashboard with key figures and a chart per month.](docs/images/hero.png)
 
-**[Get started](#get-started)** · a plugin for [Obsidian](https://obsidian.md) · early version, installed by hand for now
+**[Get started](#get-started)** · a plugin for [Obsidian](https://obsidian.md) · early version, in the [community catalog](https://community.obsidian.md/plugins/money-snapshots)
 
 ## See it
 
@@ -42,11 +42,13 @@ There are no transactions and no bank import. Money Snapshots is a record-keepin
 
 ## Get started
 
-Money Snapshots is not in the community catalog yet. Until then:
+Money Snapshots is in Obsidian's [community catalog](https://community.obsidian.md/plugins/money-snapshots), so you install it from inside Obsidian and updates arrive there too:
 
-1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/viggomeesters/obsidian-money-snapshots/releases/latest) and copy them to `.obsidian/plugins/money-snapshots/` in your vault. Enable it under Settings → Community plugins.
+1. Open Settings → Community plugins, turn on community plugins if they are off, and choose **Browse**. Search for **Money Snapshots** and choose **Install**, then **Enable**.
 2. Click the wallet in the ribbon, or run **Money Snapshots: Open cockpit**.
 3. Pick a tab and click **New snapshot**: choose the month (or the date, for assets and debts), give it a name and add your lines.
+
+To install by hand instead of from the catalog, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/viggomeesters/obsidian-money-snapshots/releases/latest), copy them to `.obsidian/plugins/money-snapshots/` in your vault and enable the plugin under Settings → Community plugins.
 
 Next time, make a new snapshot from the last one and change what differs.
 

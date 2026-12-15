@@ -24,4 +24,4 @@ Once a release exists it stays as it is; a fix gets a new version.
 
 ## Community plugins
 
-The first release is submitted once at [community.obsidian.md](https://community.obsidian.md) by the maintainer, after `./scripts/check.sh --release` is green and the id `money-snapshots` is still free.
+The plugin is in the community catalog as [Money Snapshots](https://community.obsidian.md/plugins/money-snapshots), listed since 14 December 2026; the maintainer's first submission is done. A later release needs no submission: Obsidian picks up a new release when the root `manifest.json` changes.
