@@ -283,21 +283,36 @@ export class Cockpit {
 
 		const series = budgetSeries(snapshots, month);
 		if (series.length > 1) {
-			const section = this.section(body, "Where the money goes", "Per month; a snapshot counts until the next one starts");
+			const section = this.section(body, "Where the money goes", "Per month; a snapshot counts until the next one starts, for at most a year");
 			const spending = (lines: Line[]) => lines.filter((l) => ["expense", "savings"].includes(roleOf(l.category, rules)));
-			const order = categoryOrder(series.flatMap((p) => spending(p.snapshot.lines).map((l) => l.category)), rules);
+			const order = categoryOrder(series.flatMap((p) => spending(p.snapshot?.lines ?? []).map((l) => l.category)), rules);
 			const every = series.length > 60 ? 12 : series.length > 36 ? 6 : series.length > 18 ? 3 : series.length > 9 ? 2 : 1;
 			const bars: Bar[] = series.map((point, index) => {
-				const t = budgetTotals(point.snapshot.lines, rules);
-				const groups = byCategory(spending(point.snapshot.lines), order);
+				const snapshot = point.snapshot;
+				// A gap: one empty place for all the months in which no snapshot counts.
+				if (!snapshot)
+					return {
+						tick: "…",
+						marker: 0,
+						light: false,
+						segments: [],
+						tip: (el) => {
+							el.createDiv({ cls: "fm-tip-title", text: point.through && point.through !== point.month ? `${atLabel(point.month, this.plugin.locale)} to ${atLabel(point.through, this.plugin.locale)}` : atLabel(point.month, this.plugin.locale) });
+							el.createDiv({ cls: "fm-muted", text: "No snapshot counts here: the one before is more than a year old." });
+						},
+					};
+				// The first month after a gap always says which month and year it is.
+				const afterGap = index > 0 && !series[index - 1].snapshot;
+				const t = budgetTotals(snapshot.lines, rules);
+				const groups = byCategory(spending(snapshot.lines), order);
 				return {
-					tick: index % every === 0 ? shortMonth(point.month, index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
+					tick: afterGap || index % every === 0 ? shortMonth(point.month, afterGap || index === 0 || every >= 6 || point.month.endsWith("-01"), this.plugin.locale) : "",
 					marker: t.income,
-					light: point.snapshot.status === "projection",
+					light: snapshot.status === "projection",
 					segments: groups.map((g) => ({ label: g.category, cents: g.cents, colour: this.categoryColour(g.category) })),
 					tip: (el) => {
 						el.createDiv({ cls: "fm-tip-title", text: atLabel(point.month, this.plugin.locale) });
-						el.createDiv({ cls: "fm-muted", text: `${point.snapshot.name}${point.snapshot.status === "projection" ? " · projection" : ""}` });
+						el.createDiv({ cls: "fm-muted", text: `${snapshot.name}${snapshot.status === "projection" ? " · projection" : ""}` });
 						tipRow(el, "Income", this.plugin.money(t.income), "fm-c-income is-line");
 						for (const g of [...groups].reverse()) tipRow(el, g.category, this.plugin.money(g.cents), this.categoryColour(g.category));
 						tipRow(el, "Free for living", this.plugin.money(t.free));
@@ -308,7 +323,7 @@ export class Cockpit {
 			legend(section, [
 				...order.map((c) => ({ label: c, colour: this.categoryColour(c) })),
 				{ label: "Income", colour: "fm-c-income", shape: "line" as const },
-				...(series.some((p) => p.snapshot.status === "projection") ? [{ label: "Projection", colour: "fm-c-other", shape: "light" as const }] : []),
+				...(series.some((p) => p.snapshot?.status === "projection") ? [{ label: "Projection", colour: "fm-c-other", shape: "light" as const }] : []),
 			]);
 		}
 		this.compare(body, snapshots, all);

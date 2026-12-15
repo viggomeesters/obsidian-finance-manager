@@ -750,17 +750,24 @@ export function byCategory(lines: Line[], order: string[]): { category: string; 
 
 export interface MonthPoint {
 	month: string;
-	/** The snapshot that counts for this month. */
-	snapshot: Snapshot;
+	/** The snapshot that counts for this month; null for a gap, months in which nothing counts. */
+	snapshot: Snapshot | null;
 	/** True in the first month of a snapshot. */
 	starts: boolean;
+	/** For a gap: its last month. A gap is one point, however long. */
+	through?: string;
 }
+
+/** Between two snapshots a budget counts for at most this many months; then nobody knows. */
+export const BUDGET_CARRY = 12;
 
 /**
  * One point per month, from the first snapshot's month to the last one's or
  * `until` (the current month), whichever is later. A snapshot counts until
- * the next one starts; scenarios and incomplete snapshots do not count. At
- * most `limit` months, the latest.
+ * the next one starts, for at most a year: the months after that, up to the
+ * next snapshot, are one gap point. The latest snapshot counts until `until`.
+ * Scenarios and incomplete snapshots do not count. At most `limit` points,
+ * the latest.
  */
 export function budgetSeries(snapshots: Snapshot[], until: string, limit = 600): MonthPoint[] {
 	const sorted = timeline(snapshots.filter((s) => s.kind === "budget" && s.at));
@@ -773,9 +780,27 @@ export function budgetSeries(snapshots: Snapshot[], until: string, limit = 600):
 		let starts = false;
 		while (index + 1 < sorted.length && sorted[index + 1].at <= month) index++;
 		if (sorted[index].at === month) starts = true;
+		const next = sorted[index + 1];
+		if (next && monthsBetween(sorted[index].at, month) >= BUDGET_CARRY) {
+			const through = previousMonth(next.at);
+			points.push({ month, snapshot: null, starts: false, through });
+			month = through;
+			continue;
+		}
 		points.push({ month, snapshot: sorted[index], starts });
 	}
 	return points.slice(-limit);
+}
+
+function monthsBetween(from: string, to: string): number {
+	const [fy, fm] = from.split("-").map(Number);
+	const [ty, tm] = to.split("-").map(Number);
+	return (ty - fy) * 12 + tm - fm;
+}
+
+function previousMonth(month: string): string {
+	const [y, m] = month.split("-").map(Number);
+	return m === 1 ? `${String(y - 1).padStart(4, "0")}-12` : `${String(y).padStart(4, "0")}-${String(m - 1).padStart(2, "0")}`;
 }
 
 /** The budget snapshot that counts for `month`, or null before the first one. */

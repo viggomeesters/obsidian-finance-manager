@@ -58,6 +58,8 @@ Columns of your own are kept. A line without a readable amount counts as 0 and i
 - **Left after living budget**: free for living minus the lines with the role *living*, your budget for daily spending.
 - **Net worth**: assets minus debts.
 
+A budget snapshot counts until the next one starts. When the next one is more than a year later, it counts for a year and the chart shows a gap after that; your latest snapshot keeps counting until today.
+
 When two budget snapshots start in the same month, the actual one counts over the projection.
 
 ## Balance notes
