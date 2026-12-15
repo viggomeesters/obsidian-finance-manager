@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 
 - Status *scenario*: a what-if that stays out of the timeline and the charts. Add it to *Side by side* to compare it with the snapshot that counts in its month (#9).
